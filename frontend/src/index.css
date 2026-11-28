@@ -1,0 +1,536 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* =========================================================================
+   StrideLab × Payno Liquid Glass Design System
+   Inspired by Orbix Studio's Payno aesthetic:
+   - Ice-alabaster to misty slate-navy atmospheric wash (#F8F9FA -> #9FABC0 -> #293D66)
+   - High-refraction frosted glass panels with crisp 1px specular white rims
+   - Deep Midnight Navy (#223661) primary accents & diagonal-hatched progress fills
+   - Light (Payno signature) & Midnight Dark modes + snappy blur-in/out motion
+   ========================================================================= */
+
+:root,
+[data-theme="light"] {
+  --bg-canvas: #edf1f7;
+  /* Signature Payno atmospheric slate-blue cloud wash (top-center + lower dock mist) */
+  --bg-radial:
+    radial-gradient(ellipse 68% 36% at 52% -4%, rgba(64, 88, 129, 0.42), rgba(159, 171, 192, 0.22) 45%, transparent 74%),
+    radial-gradient(ellipse 95% 42% at 50% 106%, rgba(41, 61, 102, 0.56), rgba(159, 171, 192, 0.28) 46%, transparent 75%),
+    radial-gradient(ellipse 46% 40% at 8% 34%, rgba(216, 230, 248, 0.72), transparent 68%),
+    linear-gradient(180deg, #f8f9fa 0%, #eef2f7 48%, #dce3ee 82%, #bcc7d8 100%);
+
+  --glass-blur: blur(34px) saturate(195%);
+  --glass-bg: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(255, 255, 255, 0.7) 55%,
+    rgba(244, 247, 252, 0.8) 100%
+  );
+  --glass-bg-subtle: rgba(235, 237, 241, 0.62);
+  --glass-border: rgba(255, 255, 255, 0.86);
+  --glass-border-hover: rgba(255, 255, 255, 1);
+  --glass-specular: rgba(255, 255, 255, 0.98);
+  --glass-rim-bottom: rgba(64, 88, 129, 0.12);
+  --glass-sheen: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.12) 32%,
+    transparent 56%
+  );
+  --glass-shadow:
+    0 14px 36px -14px rgba(34, 54, 97, 0.14),
+    0 2px 8px -2px rgba(34, 54, 97, 0.06);
+
+  --dock-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(241, 245, 251, 0.72) 100%
+  );
+  --dock-border: rgba(255, 255, 255, 0.9);
+  --pill-active-bg: linear-gradient(180deg, #ffffff 0%, #f1f4f9 100%);
+  --pill-active-border: rgba(64, 88, 129, 0.14);
+
+  --input-bg: rgba(255, 255, 255, 0.74);
+  --input-border: rgba(179, 188, 205, 0.55);
+  --input-focus-bg: rgba(255, 255, 255, 0.96);
+
+  --text-primary: #1f2d4a;
+  --text-secondary: #5c6c84;
+  --text-tertiary: #8795ab;
+  --hairline: rgba(64, 88, 129, 0.1);
+
+  /* Payno Signature Midnight Navy */
+  --accent: #223661;
+  --accent-mid: #405881;
+  --accent-soft: rgba(34, 54, 97, 0.09);
+  --accent-border: rgba(34, 54, 97, 0.24);
+  --accent-contrast: #ffffff;
+
+  --positive: #16a34a;
+  --positive-soft: rgba(34, 197, 94, 0.12);
+  --danger: #e11d48;
+  --danger-soft: rgba(239, 68, 68, 0.11);
+  --warning: #b45309;
+  --warning-soft: rgba(245, 158, 11, 0.12);
+
+  --tooltip-bg: rgba(255, 255, 255, 0.96);
+  --bar-muted: rgba(179, 188, 205, 0.45);
+  --hatch-stripe: rgba(64, 88, 129, 0.45);
+  --hatch-bg: rgba(179, 188, 205, 0.25);
+
+  --heat-0: rgba(179, 188, 205, 0.28);
+  --heat-1: rgba(64, 88, 129, 0.34);
+  --heat-2: rgba(64, 88, 129, 0.56);
+  --heat-3: rgba(34, 54, 97, 0.78);
+  --heat-4: #223661;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #0a101d;
+  --bg-radial:
+    radial-gradient(ellipse 70% 38% at 52% -8%, rgba(58, 82, 128, 0.24), transparent 60%),
+    radial-gradient(ellipse 80% 40% at 50% 106%, rgba(44, 64, 102, 0.2), transparent 64%),
+    linear-gradient(180deg, #0a101d 0%, #0e1628 58%, #131e36 100%);
+
+  --glass-blur: blur(20px) saturate(135%);
+  --glass-bg: linear-gradient(
+    160deg,
+    rgba(24, 34, 56, 0.72) 0%,
+    rgba(16, 24, 42, 0.78) 100%
+  );
+  --glass-bg-subtle: rgba(255, 255, 255, 0.035);
+  --glass-border: rgba(255, 255, 255, 0.085);
+  --glass-border-hover: rgba(255, 255, 255, 0.16);
+  --glass-specular: rgba(255, 255, 255, 0.11);
+  --glass-rim-bottom: rgba(255, 255, 255, 0.03);
+  --glass-sheen: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    transparent 40%
+  );
+  --glass-shadow:
+    0 18px 40px -20px rgba(2, 6, 16, 0.75),
+    0 2px 10px -4px rgba(2, 6, 16, 0.4);
+
+  --dock-bg: linear-gradient(
+    180deg,
+    rgba(20, 30, 52, 0.82) 0%,
+    rgba(13, 21, 38, 0.88) 100%
+  );
+  --dock-border: rgba(255, 255, 255, 0.1);
+  --pill-active-bg: rgba(255, 255, 255, 0.1);
+  --pill-active-border: rgba(255, 255, 255, 0.14);
+
+  --input-bg: rgba(255, 255, 255, 0.06);
+  --input-border: rgba(255, 255, 255, 0.16);
+  --input-focus-bg: rgba(255, 255, 255, 0.1);
+
+  --text-primary: #f4f7fc;
+  --text-secondary: #a6b4ca;
+  --text-tertiary: #7586a3;
+  --hairline: rgba(255, 255, 255, 0.1);
+
+  --accent: #7da2e3;
+  --accent-mid: #4c6ea8;
+  --accent-soft: rgba(125, 162, 227, 0.16);
+  --accent-border: rgba(125, 162, 227, 0.36);
+  --accent-contrast: #0b1222;
+
+  --positive: #34d399;
+  --positive-soft: rgba(52, 211, 153, 0.14);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, 0.14);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.14);
+
+  --tooltip-bg: rgba(16, 27, 51, 0.95);
+  --bar-muted: rgba(159, 171, 192, 0.22);
+  --hatch-stripe: rgba(159, 185, 228, 0.52);
+  --hatch-bg: rgba(255, 255, 255, 0.08);
+
+  --heat-0: rgba(255, 255, 255, 0.07);
+  --heat-1: rgba(125, 162, 227, 0.28);
+  --heat-2: rgba(125, 162, 227, 0.5);
+  --heat-3: rgba(125, 162, 227, 0.74);
+  --heat-4: #7da2e3;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Helvetica Neue", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter",
+      system-ui, sans-serif;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 220ms ease, color 200ms ease, opacity 140ms ease;
+  }
+
+  html.theme-fading body {
+    opacity: 0.72;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-editorial {
+    font-family: "Playfair Display", Georgia, serif;
+  }
+}
+
+.canvas-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--bg-canvas);
+  background-image: var(--bg-radial);
+  transition: background-color 160ms ease;
+}
+
+/* Payno Signature Frosted Liquid Glass Surface (inside @layer components so Tailwind `fixed`/`absolute` always win!) */
+@layer components {
+  .glass-surface {
+    position: relative;
+    background: var(--glass-bg);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0.5px 0 var(--glass-specular),
+      inset 0 -1px 0.5px 0 var(--glass-rim-bottom),
+      var(--glass-shadow);
+    transition:
+      border-color 150ms ease,
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 150ms ease;
+  }
+
+  .glass-surface::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--glass-sheen);
+  }
+
+  .glass-surface > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .glass-surface-interactive:hover {
+    border-color: var(--glass-border-hover);
+    transform: translateY(-1.5px);
+  }
+
+  /* Floating Navigation Pill Rail (Desktop Left) & Capsule Dock (Mobile Bottom) */
+  .glass-dock {
+    background: var(--dock-bg);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--dock-border);
+    box-shadow:
+      inset 0 1px 0.5px 0 var(--glass-specular),
+      inset 0 -1px 0.5px 0 var(--glass-rim-bottom),
+      var(--glass-shadow);
+  }
+}
+
+/* Payno Circular Quick-Action Glass Button */
+.glass-circle-btn {
+  background: var(--glass-bg);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0.5px 0 var(--glass-specular),
+    0 8px 20px -8px rgba(34, 54, 97, 0.16);
+  color: var(--text-primary);
+  transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.glass-circle-btn:hover {
+  border-color: var(--glass-border-hover);
+  transform: translateY(-1.5px);
+}
+
+.glass-circle-btn:active {
+  transform: scale(0.95);
+}
+
+/* Payno Signature Diagonal-Hatched Progress Bar */
+.payno-hatch-track {
+  background: var(--hatch-bg);
+  border: 1px solid var(--glass-border);
+}
+
+.payno-hatch-fill {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--hatch-stripe) 0px,
+    var(--hatch-stripe) 2.5px,
+    transparent 2.5px,
+    transparent 6px
+  );
+  background-color: var(--accent-soft);
+}
+
+/* Payno Metallic Frosted Showcase Card (inspired by Payno Visa Card) */
+.payno-metallic-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #223661 0%, #405881 48%, #9fabc0 88%, #eef2f7 100%);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.65),
+    0 20px 44px -16px rgba(34, 54, 97, 0.45);
+  color: #ffffff;
+}
+
+/* Segmented Active Pill */
+.glass-pill-active {
+  background: var(--pill-active-bg);
+  border: 1px solid var(--pill-active-border);
+  box-shadow:
+    inset 0 1px 0.5px 0 var(--glass-specular),
+    0 4px 12px -4px rgba(34, 54, 97, 0.12);
+}
+
+/* Form Input */
+.apple-input {
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  color: var(--text-primary);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transition: border-color 130ms ease, background 130ms ease, box-shadow 130ms ease;
+}
+
+.apple-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.apple-input:focus {
+  outline: none;
+  background: var(--input-focus-bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.apple-input option {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+/* Payno Deep Midnight Navy Primary Pill Button */
+.btn-accent {
+  background: linear-gradient(180deg, #2b4375 0%, #223661 100%);
+  color: #ffffff;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 10px 22px -8px rgba(34, 54, 97, 0.48);
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+[data-theme="dark"] .btn-accent {
+  background: linear-gradient(180deg, #8fb1eb 0%, #6d94db 100%);
+  color: #0b1222;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 10px 22px -8px rgba(109, 148, 219, 0.4);
+}
+
+.btn-accent:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-accent:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Secondary Neutral Glass Button */
+.btn-subtle {
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+  box-shadow: inset 0 1px 0 0 var(--glass-specular);
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.btn-subtle:hover:not(:disabled) {
+  border-color: var(--glass-border-hover);
+  background: var(--pill-active-bg);
+}
+
+/* =========================================================================
+   Snappy Blur-In / Blur-Out Motion System
+   ========================================================================= */
+
+@keyframes blurIn {
+  0% {
+    opacity: 0;
+    filter: blur(8px);
+    transform: scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1);
+  }
+}
+
+@keyframes modalBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modalSheetBlurIn {
+  0% {
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: scale(1);
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes toastShrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.blur-transition-shell {
+  transition:
+    opacity 115ms ease-out,
+    filter 115ms ease-out,
+    transform 115ms ease-out;
+  will-change: opacity, filter, transform;
+}
+
+.blur-transition-shell[data-blurring="true"] {
+  opacity: 0;
+  filter: blur(8px);
+  transform: scale(0.992);
+}
+
+.blur-transition-shell[data-blurring="false"] {
+  opacity: 1;
+  filter: none;
+  transform: none;
+}
+
+@keyframes toastFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes toastFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.toast-fade-out {
+  animation: toastFadeOut 260ms ease-out forwards;
+  pointer-events: none;
+}
+
+.animate-view-enter {
+  animation: blurIn 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-modal-backdrop {
+  animation: modalBackdropIn 120ms ease-out both;
+}
+
+.animate-modal-sheet {
+  animation: modalSheetBlurIn 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toast-in {
+  animation: toastFadeIn 220ms ease-out both;
+}
+
+.animate-check-pop {
+  animation: checkPop 190ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.toast-progress {
+  transform-origin: left center;
+  animation: toastShrink 5000ms linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blur-transition-shell,
+  .animate-view-enter,
+  .animate-modal-backdrop,
+  .animate-modal-sheet,
+  .animate-toast-in,
+  .animate-check-pop,
+  .toast-progress {
+    animation: none !important;
+    transition: none !important;
+    filter: none !important;
+    transform: none !important;
+  }
+  .glass-surface-interactive:hover,
+  .glass-circle-btn:hover {
+    transform: none;
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--glass-border-hover);
+  border-radius: 9999px;
+}

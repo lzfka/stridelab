@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: stridelab-api
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn execution.api:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: FRONTEND_URL
+        sync: false
+      - key: STRAVA_REDIRECT_URI
+        sync: false
+      - key: STRAVA_CLIENT_ID
+        sync: false
+      - key: STRAVA_CLIENT_SECRET
+        sync: false
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false

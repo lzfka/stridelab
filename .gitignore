@@ -1,0 +1,27 @@
+# Intermediate & temporary files
+.tmp/
+
+# Environment & secrets
+.env
+credentials.json
+token.json
+
+# Local database
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Frontend (Node / Vite)
+frontend/node_modules/
+frontend/dist/
+.DS_Store
+
+# Local helper folders
+skill-creator/
