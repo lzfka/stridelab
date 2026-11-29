@@ -1,9 +1,9 @@
 """
-StrideLab v2 Multi-User FastAPI Backend
-=======================================
-Every user has their own isolated account, Strava connection, dashboard,
-habit tracker, efficiency analysis, race predictions, AI running coach,
-training plan, and reflection journal.
+StrideLab Personal FastAPI Backend
+==================================
+Single-user personal running analytics, Strava/watch sync, habit tracker,
+efficiency analysis, race predictions, AI running coach, training plan,
+and reflection journal.
 """
 
 from __future__ import annotations
@@ -11,20 +11,13 @@ from __future__ import annotations
 import urllib.parse
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from execution.auth import (
-    get_or_create_demo_session,
-    get_user_by_id,
-    login_user,
-    register_user,
-    update_user_profile,
-)
 from execution.coach import clear_coach_history, get_coach_history, send_coach_message
-from execution.config import FRONTEND_URL, verify_oauth_state, verify_user_token
+from execution.config import FRONTEND_URL, verify_oauth_state
 from execution.dashboard_metrics import get_dashboard_data
 from execution.db import init_db
 from execution.efficiency import analyze_efficiency
@@ -41,6 +34,7 @@ from execution.journal import (
     delete_journal_entry,
     list_journal_entries,
 )
+from execution.profile import get_or_create_owner, update_owner_profile
 from execution.race_predictor import generate_pacing_strategy, get_race_predictions
 from execution.route_analyzer import analyze_event_gpx
 from execution.strava_sync import (
@@ -54,8 +48,8 @@ from execution.strava_sync import (
 from execution.training_plan import generate_training_plan, get_latest_training_plan
 
 app = FastAPI(
-    title="StrideLab — Multi-User Running Analytics & AI Coach API",
-    version="2.0.0",
+    title="StrideLab — Personal Running Analytics & AI Coach API",
+    version="3.0.0",
 )
 
 app.add_middleware(
@@ -70,66 +64,20 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
+    get_or_create_owner()
 
 
-def _extract_bearer(authorization: str | None) -> str | None:
-    if not authorization:
-        return None
-    if authorization.lower().startswith("bearer "):
-        return authorization[7:].strip()
-    return None
-
-
-def get_current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    token = _extract_bearer(authorization)
-    payload = verify_user_token(token)
-    if not payload:
-        raise HTTPException(status_code=401, detail="Please sign in to access your running dashboard.")
-    user = get_user_by_id(int(payload["uid"]))
-    if not user:
-        raise HTTPException(status_code=401, detail="Account session expired. Please sign in again.")
-    return user
+def get_current_user() -> dict[str, Any]:
+    return get_or_create_owner()
 
 
 # ---------------------------------------------------------------------------
-# Health & Multi-User Auth
+# Health & Owner Profile
 # ---------------------------------------------------------------------------
-
-class RegisterRequest(BaseModel):
-    name: str
-    email: str
-    password: str
-
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str
-
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "version": "2.0.0"}
-
-
-@app.post("/api/auth/register")
-def api_register(body: RegisterRequest) -> dict[str, Any]:
-    try:
-        return register_user(body.name, body.email, body.password)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-
-@app.post("/api/auth/login")
-def api_login(body: LoginRequest) -> dict[str, Any]:
-    try:
-        return login_user(body.email, body.password)
-    except ValueError as exc:
-        raise HTTPException(status_code=401, detail=str(exc))
-
-
-@app.post("/api/auth/demo")
-def api_demo() -> dict[str, Any]:
-    return get_or_create_demo_session()
+    return {"status": "ok", "version": "3.0.0"}
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -140,22 +88,18 @@ class ProfileUpdateRequest(BaseModel):
     weekly_goal_km: float | None = Field(default=None, ge=5.0, le=250.0)
 
 
-@app.get("/api/auth/me")
-def api_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+@app.get("/api/profile")
+def api_profile(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return {
         "user": user,
         "strava": get_strava_status(user["id"]),
     }
 
 
-@app.put("/api/auth/profile")
-def api_update_profile(
-    body: ProfileUpdateRequest,
-    user: dict[str, Any] = Depends(get_current_user),
-) -> dict[str, Any]:
+@app.put("/api/profile")
+def api_update_profile(body: ProfileUpdateRequest) -> dict[str, Any]:
     try:
-        updated = update_user_profile(
-            user_id=user["id"],
+        updated = update_owner_profile(
             name=body.name,
             bio=body.bio,
             avatar_url=body.avatar_url,

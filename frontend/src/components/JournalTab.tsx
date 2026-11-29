@@ -156,22 +156,22 @@ export const JournalTab: React.FC<JournalTabProps> = ({ data, loading, onUpdated
 
           <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
             <div className="grid grid-cols-2 gap-3">
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[var(--text-secondary)]">Date</label>
                 <input
                   type="date"
                   value={runDate}
                   onChange={(e) => setRunDate(e.target.value)}
                   required
-                  className="apple-input w-full rounded-xl px-3 py-2.5"
+                  className="apple-input h-10 w-full min-w-0 max-w-full rounded-xl px-3 py-2.5"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[var(--text-secondary)]">Time of Day</label>
                 <select
                   value={timeOfDay}
                   onChange={(e) => setTimeOfDay(e.target.value)}
-                  className="apple-input w-full rounded-xl px-3 py-2.5"
+                  className="apple-input h-10 w-full min-w-0 max-w-full rounded-xl px-3 py-2.5"
                 >
                   <option value="morning">Morning</option>
                   <option value="afternoon">Afternoon</option>
@@ -217,7 +217,7 @@ export const JournalTab: React.FC<JournalTabProps> = ({ data, loading, onUpdated
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[var(--text-secondary)]">Sleep (hrs)</label>
                 <input
                   type="number"
@@ -226,15 +226,15 @@ export const JournalTab: React.FC<JournalTabProps> = ({ data, loading, onUpdated
                   max={16}
                   value={sleepHours}
                   onChange={(e) => setSleepHours(e.target.value)}
-                  className="apple-input w-full rounded-xl px-3 py-2.5 tabular-nums"
+                  className="apple-input h-10 w-full min-w-0 rounded-xl px-3 py-2.5 tabular-nums"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[var(--text-secondary)]">Sleep Quality</label>
                 <select
                   value={sleepQuality}
                   onChange={(e) => setSleepQuality(Number(e.target.value))}
-                  className="apple-input w-full rounded-xl px-3 py-2.5"
+                  className="apple-input h-10 w-full min-w-0 rounded-xl px-3 py-2.5"
                 >
                   {[5, 4, 3, 2, 1].map((n) => (
                     <option key={n} value={n}>

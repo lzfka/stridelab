@@ -478,7 +478,7 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
                   </div>
 
                   {mode === "race" ? (
-                    <div className="mt-3 grid grid-cols-3 gap-2">
+                    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <input
                         type="number"
                         step="0.1"
@@ -487,20 +487,20 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
                         value={targetDist}
                         onChange={(e) => setTargetDist(Number(e.target.value) || 5)}
                         placeholder="Dist (km)"
-                        className="apple-input rounded-xl px-2.5 py-2 text-xs tabular-nums"
+                        className="apple-input h-10 w-full min-w-0 rounded-xl px-2.5 py-2 text-xs tabular-nums"
                       />
                       <input
                         type="date"
                         value={targetDate}
                         onChange={(e) => setTargetDate(e.target.value)}
-                        className="apple-input rounded-xl px-2.5 py-2 text-xs"
+                        className="apple-input h-10 w-full min-w-0 rounded-xl px-2.5 py-2 text-xs"
                       />
                       <input
                         type="number"
                         placeholder="Goal mins"
                         value={goalMins}
                         onChange={(e) => setGoalMins(e.target.value)}
-                        className="apple-input rounded-xl px-2.5 py-2 text-xs tabular-nums"
+                        className="apple-input h-10 w-full min-w-0 rounded-xl px-2.5 py-2 text-xs tabular-nums"
                       />
                     </div>
                   ) : (

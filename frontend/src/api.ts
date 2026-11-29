@@ -13,37 +13,17 @@ import type {
 } from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-const TOKEN_KEY = "stridelab_session_token";
-
-export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function setStoredToken(token: string | null): void {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
-  } else {
-    localStorage.removeItem(TOKEN_KEY);
-  }
-}
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getStoredToken();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> | undefined),
   };
   if (!(options.body instanceof FormData) && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
   }
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
-    if (res.status === 401 && path !== "/api/auth/login") {
-      setStoredToken(null);
-    }
     let detail = `Request failed (${res.status})`;
     try {
       const errJson = await res.json();
@@ -57,31 +37,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  register: async (name: string, email: string, password: string) => {
-    const res = await request<{ token: string; user: UserProfile }>("/api/auth/register", {
-      method: "POST",
-      body: JSON.stringify({ name, email, password }),
-    });
-    setStoredToken(res.token);
-    return res;
-  },
-  login: async (email: string, password: string) => {
-    const res = await request<{ token: string; user: UserProfile }>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ email, password }),
-    });
-    setStoredToken(res.token);
-    return res;
-  },
-  demoLogin: async () => {
-    const res = await request<{ token: string; user: UserProfile }>("/api/auth/demo", {
-      method: "POST",
-    });
-    setStoredToken(res.token);
-    return res;
-  },
-  logout: () => setStoredToken(null),
-  me: () => request<{ user: UserProfile; strava: StravaStatus }>("/api/auth/me"),
+  profile: () => request<{ user: UserProfile; strava: StravaStatus }>("/api/profile"),
   updateProfile: (payload: {
     name?: string;
     bio?: string;
@@ -89,7 +45,7 @@ export const api = {
     avatar_color?: string;
     weekly_goal_km?: number;
   }) =>
-    request<{ user: UserProfile }>("/api/auth/profile", {
+    request<{ user: UserProfile }>("/api/profile", {
       method: "PUT",
       body: JSON.stringify(payload),
     }),

@@ -295,70 +295,64 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               </li>
             </ol>
 
-            {user.is_demo ? (
-              <p className="mt-3 text-xs text-[var(--text-tertiary)]">
-                Create your own account to connect Strava.
-              </p>
-            ) : (
-              <form onSubmit={handleSaveAndConnectStrava} className="mt-4 space-y-2.5">
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
-                    type="text"
-                    value={stravaClientId}
-                    onChange={(e) => setStravaClientId(e.target.value)}
-                    placeholder={
-                      stravaStatus?.configured
-                        ? "Client ID (saved — leave blank to keep)"
-                        : "Strava Client ID"
-                    }
-                    className="apple-input w-full rounded-full px-4 py-2.5 text-xs"
-                  />
-                  <input
-                    type="password"
-                    value={stravaClientSecret}
-                    onChange={(e) => setStravaClientSecret(e.target.value)}
-                    placeholder={
-                      stravaStatus?.configured
-                        ? "Client Secret (saved — leave blank to keep)"
-                        : "Strava Client Secret"
-                    }
-                    className="apple-input w-full rounded-full px-4 py-2.5 text-xs"
-                  />
-                </div>
+            <form onSubmit={handleSaveAndConnectStrava} className="mt-4 space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={stravaClientId}
+                  onChange={(e) => setStravaClientId(e.target.value)}
+                  placeholder={
+                    stravaStatus?.configured
+                      ? "Client ID (saved — leave blank to keep)"
+                      : "Strava Client ID"
+                  }
+                  className="apple-input w-full rounded-full px-4 py-2.5 text-xs"
+                />
+                <input
+                  type="password"
+                  value={stravaClientSecret}
+                  onChange={(e) => setStravaClientSecret(e.target.value)}
+                  placeholder={
+                    stravaStatus?.configured
+                      ? "Client Secret (saved — leave blank to keep)"
+                      : "Strava Client Secret"
+                  }
+                  className="apple-input w-full rounded-full px-4 py-2.5 text-xs"
+                />
+              </div>
 
-                <div className="flex gap-2">
-                  {stravaStatus?.connected && (
-                    <button
-                      type="button"
-                      onClick={handleSyncStrava}
-                      disabled={busy}
-                      className="btn-accent flex flex-1 items-center justify-center gap-2 rounded-full py-2.5 text-xs disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
-                      <span>{busy ? "Syncing..." : "Sync Strava Now"}</span>
-                    </button>
-                  )}
-
+              <div className="flex gap-2">
+                {stravaStatus?.connected && (
                   <button
-                    type="submit"
-                    disabled={
-                      busy ||
-                      (!stravaStatus?.configured &&
-                        (!stravaClientId.trim() || !stravaClientSecret.trim()))
-                    }
-                    className={`${
-                      stravaStatus?.connected ? "btn-subtle px-4" : "btn-accent flex-1"
-                    } rounded-full py-2.5 text-xs font-medium disabled:opacity-45`}
+                    type="button"
+                    onClick={handleSyncStrava}
+                    disabled={busy}
+                    className="btn-accent flex flex-1 items-center justify-center gap-2 rounded-full py-2.5 text-xs disabled:opacity-50"
                   >
-                    {stravaStatus?.connected
-                      ? stravaClientSecret.trim()
-                        ? "Save & Reconnect"
-                        : "Reconnect"
-                      : "Save & Connect Strava"}
+                    <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+                    <span>{busy ? "Syncing..." : "Sync Strava Now"}</span>
                   </button>
-                </div>
-              </form>
-            )}
+                )}
+
+                <button
+                  type="submit"
+                  disabled={
+                    busy ||
+                    (!stravaStatus?.configured &&
+                      (!stravaClientId.trim() || !stravaClientSecret.trim()))
+                  }
+                  className={`${
+                    stravaStatus?.connected ? "btn-subtle px-4" : "btn-accent flex-1"
+                  } rounded-full py-2.5 text-xs font-medium disabled:opacity-45`}
+                >
+                  {stravaStatus?.connected
+                    ? stravaClientSecret.trim()
+                      ? "Save & Reconnect"
+                      : "Reconnect"
+                    : "Save & Connect Strava"}
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
@@ -410,24 +404,18 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 ))}
               </ol>
 
-              {user.is_demo ? (
-                <p className="mt-3 text-xs text-[var(--text-tertiary)]">
-                  Create your own account to upload personal runs.
-                </p>
-              ) : (
-                <label className="btn-accent mt-4 flex cursor-pointer items-center justify-center gap-2 rounded-full py-3 text-xs font-semibold">
-                  <Upload className="h-3.5 w-3.5" />
-                  <span>{busy ? "Importing..." : `Upload ${activeGuide.name} Files`}</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept=".fit,.gpx,.tcx,.csv,.zip"
-                    onChange={handleFilesUpload}
-                    disabled={busy}
-                    className="hidden"
-                  />
-                </label>
-              )}
+              <label className="btn-accent mt-4 flex cursor-pointer items-center justify-center gap-2 rounded-full py-3 text-xs font-semibold">
+                <Upload className="h-3.5 w-3.5" />
+                <span>{busy ? "Importing..." : `Upload ${activeGuide.name} Files`}</span>
+                <input
+                  type="file"
+                  multiple
+                  accept=".fit,.gpx,.tcx,.csv,.zip"
+                  onChange={handleFilesUpload}
+                  disabled={busy}
+                  className="hidden"
+                />
+              </label>
             </div>
           </div>
         )}

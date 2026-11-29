@@ -1,12 +1,10 @@
 export interface UserProfile {
   id: number;
-  email: string;
   name: string;
   bio?: string;
   avatar_url?: string;
   avatar_color?: string;
   weekly_goal_km?: number;
-  is_demo: boolean;
 }
 
 export interface StravaStatus {

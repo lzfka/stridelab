@@ -6,20 +6,19 @@ import {
   CheckSquare,
   Compass,
   Gauge,
-  LogOut,
   Moon,
   Plus,
   RefreshCw,
   Sun,
   User as UserIcon,
 } from "lucide-react";
-import { api, getStoredToken } from "./api";
+import { api } from "./api";
 import { AccountModal } from "./components/AccountModal";
-import { AuthScreen } from "./components/AuthScreen";
 import { DashboardTab } from "./components/DashboardTab";
 import { EfficiencyTab } from "./components/EfficiencyTab";
 import { HabitsTab } from "./components/HabitsTab";
 import { JournalTab } from "./components/JournalTab";
+import { LandingScreen } from "./components/LandingScreen";
 import { PredictorTab } from "./components/PredictorTab";
 import { ProfileModal } from "./components/ProfileModal";
 import { StrideLogo } from "./components/StrideLogo";
@@ -51,9 +50,11 @@ const TABS: { id: TabId; label: string; shortLabel: string; icon: React.ReactNod
 export default function App() {
   const { theme, toggleTheme } = useTheme();
 
-  const [checkingSession, setCheckingSession] = useState(true);
+  const [loadingProfile, setLoadingProfile] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [authBlurring, setAuthBlurring] = useState(false);
+  const [entered, setEntered] = useState(false);
+  const [landingBlurring, setLandingBlurring] = useState(false);
   const [stravaStatus, setStravaStatus] = useState<StravaStatus | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -63,7 +64,7 @@ export default function App() {
   const [displayedTab, setDisplayedTab] = useState<TabId>("dashboard");
   const [tabBlurring, setTabBlurring] = useState(false);
   const blurTimerRef = useRef<number | null>(null);
-  const authTimerRef = useRef<number | null>(null);
+  const landingTimerRef = useRef<number | null>(null);
 
   const [dashRange, setDashRange] = useState("all");
   const [dashRunType, setDashRunType] = useState("all");
@@ -104,17 +105,6 @@ export default function App() {
     }, 90);
   };
 
-  const handleAuthenticated = (nextUser: UserProfile) => {
-    if (authTimerRef.current) window.clearTimeout(authTimerRef.current);
-    setAuthBlurring(true);
-    authTimerRef.current = window.setTimeout(() => {
-      setUser(nextUser);
-      setActiveTab("dashboard");
-      setDisplayedTab("dashboard");
-      setAuthBlurring(false);
-    }, 110);
-  };
-
   useEffect(() => {
     if (!banner || banner.leaving) return;
     const fadeTimer = window.setTimeout(
@@ -128,35 +118,47 @@ export default function App() {
     };
   }, [banner]);
 
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const stravaParam = params.get("strava");
-    if (stravaParam === "connected") {
-      showBanner("Strava connected and synced.", "info");
-      window.history.replaceState({}, "", "/");
-    } else if (stravaParam === "error") {
-      showBanner("Strava connection failed.", "error");
-      window.history.replaceState({}, "", "/");
-    }
-
-    const token = getStoredToken();
-    if (!token) {
-      setCheckingSession(false);
-      return;
-    }
-
+  const loadOwnerProfile = useCallback(() => {
+    setLoadingProfile(true);
+    setProfileError(null);
     api
-      .me()
+      .profile()
       .then((res) => {
         setUser(res.user);
         setStravaStatus(res.strava);
       })
-      .catch(() => {
-        api.logout();
-        setUser(null);
+      .catch((err) => {
+        setProfileError(err instanceof Error ? err.message : "Could not connect to StrideLab API.");
       })
-      .finally(() => setCheckingSession(false));
+      .finally(() => setLoadingProfile(false));
   }, []);
+
+  const handleEnterApp = () => {
+    if (landingTimerRef.current) window.clearTimeout(landingTimerRef.current);
+    setLandingBlurring(true);
+    landingTimerRef.current = window.setTimeout(() => {
+      setEntered(true);
+      setActiveTab("dashboard");
+      setDisplayedTab("dashboard");
+      setLandingBlurring(false);
+    }, 260);
+  };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const stravaParam = params.get("strava");
+    if (stravaParam === "connected") {
+      setEntered(true);
+      showBanner("Strava connected and synced.", "info");
+      window.history.replaceState({}, "", "/");
+    } else if (stravaParam === "error") {
+      setEntered(true);
+      showBanner("Strava connection failed.", "error");
+      window.history.replaceState({}, "", "/");
+    }
+
+    loadOwnerProfile();
+  }, [loadOwnerProfile]);
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
@@ -241,40 +243,42 @@ export default function App() {
     setAccountOpen(true);
   };
 
-  const handleLoggedOut = () => {
-    if (authTimerRef.current) window.clearTimeout(authTimerRef.current);
-    setAuthBlurring(true);
-    authTimerRef.current = window.setTimeout(() => {
-      setUser(null);
-      setAccountOpen(false);
-      setDashboardData(null);
-      setHabitsData(null);
-      setEfficiencyData(null);
-      setPredictorData(null);
-      setPlanData(null);
-      setCoachData(null);
-      setJournalData(null);
-      setAuthBlurring(false);
-    }, 110);
-  };
-
-  if (checkingSession) {
+  if (loadingProfile) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <div className="canvas-backdrop" />
-        <span className="relative z-10 text-xs text-[var(--text-secondary)]">
-          Loading StrideLab...
-        </span>
+        <div
+          aria-label="Loading StrideLab"
+          className="relative z-10 h-7 w-7 animate-spin rounded-full border-2 border-[var(--glass-border-hover)] border-t-[var(--accent)]"
+        />
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="blur-transition-shell" data-blurring={authBlurring ? "true" : "false"}>
-        <AuthScreen onAuthenticated={handleAuthenticated} />
+      <div className="flex min-h-screen items-center justify-center px-4">
+        <div className="canvas-backdrop" />
+        <div className="glass-surface relative z-10 max-w-sm rounded-[24px] p-6 text-center">
+          <p className="text-sm font-medium text-[var(--text-primary)]">
+            Unable to load StrideLab
+          </p>
+          {profileError && (
+            <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{profileError}</p>
+          )}
+          <button
+            onClick={loadOwnerProfile}
+            className="btn-accent mt-4 rounded-full px-5 py-2.5 text-xs"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
+  }
+
+  if (!entered) {
+    return <LandingScreen user={user} exiting={landingBlurring} onEnter={handleEnterApp} />;
   }
 
   const initials = user.name
@@ -288,10 +292,7 @@ export default function App() {
     <>
       <div className="canvas-backdrop" />
 
-      <div
-        className="blur-transition-shell relative z-10 min-h-screen pb-28 md:pb-12"
-        data-blurring={authBlurring ? "true" : "false"}
-      >
+      <div className="animate-slide-up relative z-10 min-h-screen pb-28 md:pb-12">
         <div className="mx-auto max-w-[1340px] px-4 pt-4 sm:px-6 lg:px-8">
           {/* Payno Top Greeting Header */}
           <header className="mb-6 flex items-center justify-between gap-3">
@@ -303,30 +304,23 @@ export default function App() {
                 </p>
                 <h1 className="text-base font-medium tracking-[-0.015em] text-[var(--text-primary)] sm:text-lg">
                   {user.name}
-                  {user.is_demo && (
-                    <span className="ml-2 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                      Demo
-                    </span>
-                  )}
                 </h1>
               </div>
             </div>
 
-            {/* Right Circular Frosted Action Buttons (Payno Style) */}
+            {/* Right Circular Frosted Action Buttons */}
             <div className="relative flex items-center gap-2">
-              {!user.is_demo && (
-                <button
-                  onClick={handleQuickSync}
-                  disabled={syncingQuick}
-                  title={stravaStatus?.connected ? "Sync Runs" : "Data Sync"}
-                  className="glass-circle-btn inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncingQuick ? "animate-spin" : ""}`} />
-                  <span className="hidden sm:inline">
-                    {stravaStatus?.connected ? "Sync" : "Data Sync"}
-                  </span>
-                </button>
-              )}
+              <button
+                onClick={handleQuickSync}
+                disabled={syncingQuick}
+                title={stravaStatus?.connected ? "Sync Runs" : "Data Sync"}
+                className="glass-circle-btn inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingQuick ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">
+                  {stravaStatus?.connected ? "Sync" : "Data Sync"}
+                </span>
+              </button>
 
               <button
                 onClick={toggleTheme}
@@ -338,7 +332,7 @@ export default function App() {
 
               <button
                 onClick={() => setProfileMenuOpen((v) => !v)}
-                aria-label="Account Menu"
+                aria-label="Profile Menu"
                 className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-white/75 text-xs font-semibold text-white shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: user.avatar_color || "var(--accent)",
@@ -448,7 +442,7 @@ export default function App() {
       {/* Viewport-Fixed Mobile Bottom Dock (rendered outside transformed wrapper so it ALWAYS stays fixed!) */}
       <nav
         aria-label="Mobile Navigation"
-        className="glass-dock fixed inset-x-4 bottom-3 z-40 flex items-center justify-between rounded-full px-3 py-2 pb-safe md:hidden"
+        className="glass-dock fixed inset-x-4 bottom-3 z-40 flex items-center justify-between rounded-full px-3 py-2 md:hidden"
       >
         <button
           onClick={() => handleSelectTab("dashboard")}
@@ -540,7 +534,9 @@ export default function App() {
               <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                 {user.name}
               </p>
-              <p className="truncate text-[11px] text-[var(--text-secondary)]">{user.email}</p>
+              {user.bio && (
+                <p className="truncate text-[11px] text-[var(--text-secondary)]">{user.bio}</p>
+              )}
             </div>
             <button
               onClick={() => {
@@ -561,18 +557,6 @@ export default function App() {
             >
               <RefreshCw className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
               <span>Data Sync</span>
-            </button>
-            <button
-              onClick={() => {
-                setProfileMenuOpen(false);
-                api.logout();
-                handleLoggedOut();
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition hover:bg-[var(--danger-soft)]"
-              style={{ color: "var(--danger)" }}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Sign Out</span>
             </button>
           </div>
         </>
