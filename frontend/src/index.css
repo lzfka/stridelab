@@ -76,6 +76,8 @@
   --warning-soft: rgba(245, 158, 11, 0.12);
 
   --tooltip-bg: rgba(255, 255, 255, 0.96);
+  --nav-tooltip-bg: #ffffff;
+  --nav-tooltip-border: #d4dce8;
   --bar-muted: rgba(179, 188, 205, 0.45);
   --hatch-stripe: rgba(64, 88, 129, 0.45);
   --hatch-bg: rgba(179, 188, 205, 0.25);
@@ -146,6 +148,8 @@
   --warning-soft: rgba(251, 191, 36, 0.14);
 
   --tooltip-bg: rgba(16, 27, 51, 0.95);
+  --nav-tooltip-bg: #142038;
+  --nav-tooltip-border: #2a3b5c;
   --bar-muted: rgba(159, 171, 192, 0.22);
   --hatch-stripe: rgba(159, 185, 228, 0.52);
   --hatch-bg: rgba(255, 255, 255, 0.08);
@@ -173,6 +177,24 @@
 
   html.theme-fading body {
     opacity: 0.72;
+  }
+
+  @media (max-width: 767px), (hover: none) and (pointer: coarse) {
+    html,
+    body,
+    body * {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    input,
+    textarea,
+    select,
+    [contenteditable="true"] {
+      -webkit-user-select: text;
+      user-select: text;
+    }
   }
 
   .tabular-nums {

@@ -353,7 +353,7 @@ export default function App() {
 
           {/* Main Shell: Payno Floating Vertical Left Rail (Desktop) + Content Canvas */}
           <div className="flex items-start gap-6">
-            <aside className="sticky top-6 hidden shrink-0 flex-col items-center gap-4 md:flex">
+            <aside className="sticky top-6 z-30 hidden shrink-0 flex-col items-center gap-4 md:flex">
               <nav
                 aria-label="Primary Navigation"
                 className="glass-dock flex flex-col items-center gap-1.5 rounded-full p-2"
@@ -378,7 +378,7 @@ export default function App() {
                       }
                     >
                       {t.icon}
-                      <span className="pointer-events-none absolute left-14 whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--tooltip-bg)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100">
+                      <span className="pointer-events-none absolute left-14 z-30 whitespace-nowrap rounded-full border border-[var(--nav-tooltip-border)] bg-[var(--nav-tooltip-bg)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
                         {t.label}
                       </span>
                     </button>
