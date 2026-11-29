@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   CheckSquare,
   RefreshCw,
+  Trash2,
 } from "lucide-react";
 import {
   Bar,
@@ -38,6 +39,8 @@ interface DashboardTabProps {
   onRunTypeChange: (val: string) => void;
   onOpenAccount: () => void;
   onNavigate: (tab: TabId) => void;
+  onDeleteActivity: (stravaId: number, name: string) => Promise<void>;
+  onClearAllActivities: () => Promise<void>;
 }
 
 const RANGES = [
@@ -74,9 +77,36 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onRunTypeChange,
   onOpenAccount,
   onNavigate,
+  onDeleteActivity,
+  onClearAllActivities,
 }) => {
   const { chart } = useTheme();
   const [mileageMode, setMileageMode] = useState<"weekly" | "monthly">("weekly");
+  const [showAllRuns, setShowAllRuns] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
+
+  const handleConfirmDelete = async (stravaId: number, name: string) => {
+    setDeletingId(stravaId);
+    try {
+      await onDeleteActivity(stravaId, name);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleConfirmClearAll = async () => {
+    setClearingAll(true);
+    try {
+      await onClearAllActivities();
+      setConfirmClearAll(false);
+    } finally {
+      setClearingAll(false);
+    }
+  };
 
   if (loading && !data) {
     return (
@@ -514,91 +544,241 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
       {/* Recent Runs (Payno Clean Frosted Transaction-Style Rows) */}
       <GlassCard>
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">Recent Runs</h3>
-            <p className="text-xs text-[var(--text-secondary)]">Malaysia time (UTC+8)</p>
-          </div>
-          <span className="text-xs text-[var(--text-tertiary)] tabular-nums">
-            Latest {data.recent_runs.length}
-          </span>
-        </div>
-
-        {/* Mobile List */}
-        <div className="divide-y divide-[var(--hairline)] sm:hidden">
-          {data.recent_runs.map((run) => (
-            <div
-              key={run.strava_id}
-              className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-                  {run.name}
-                </p>
-                <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
-                  <span className="tabular-nums">{run.run_date}</span>
-                  <RunTypeTag type={run.run_type} />
+        {(() => {
+          const visibleRuns = showAllRuns ? data.recent_runs : data.recent_runs.slice(0, 25);
+          return (
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Past Activities
+                  </h3>
+                  <p className="text-xs text-[var(--text-secondary)]">Malaysia time (UTC+8)</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[var(--text-tertiary)] tabular-nums">
+                    {showAllRuns || data.recent_runs.length <= 25
+                      ? `${data.recent_runs.length} total`
+                      : `${visibleRuns.length} of ${data.recent_runs.length}`}
+                  </span>
+                  {data.recent_runs.length > 0 &&
+                    (confirmClearAll ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleConfirmClearAll}
+                          disabled={clearingAll}
+                          className="rounded-full px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-50"
+                          style={{
+                            backgroundColor: "var(--danger-soft)",
+                            color: "var(--danger)",
+                          }}
+                        >
+                          {clearingAll ? "Clearing..." : "Confirm Clear"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearAll(false)}
+                          disabled={clearingAll}
+                          className="btn-subtle rounded-full px-2.5 py-1 text-[11px] font-medium"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          setConfirmClearAll(true);
+                        }}
+                        className="btn-subtle rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)]"
+                      >
+                        Clear all
+                      </button>
+                    ))}
                 </div>
               </div>
-              <div className="shrink-0 text-right tabular-nums">
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {run.distance_km.toFixed(1)} km
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  {run.pace_fmt}/km {run.avg_hr ? `· ${Math.round(run.avg_hr)} bpm` : ""}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
 
-        {/* Desktop Table */}
-        <div className="hidden overflow-x-auto sm:block">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-[var(--hairline)] text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
-                <th className="pb-2.5 pr-3 font-medium">Date</th>
-                <th className="pb-2.5 pr-3 font-medium">Activity</th>
-                <th className="pb-2.5 pr-3 font-medium">Type</th>
-                <th className="pb-2.5 pr-3 text-right font-medium">Distance</th>
-                <th className="pb-2.5 pr-3 text-right font-medium">Time</th>
-                <th className="pb-2.5 pr-3 text-right font-medium">Pace</th>
-                <th className="pb-2.5 pr-3 text-right font-medium">Avg HR</th>
-                <th className="pb-2.5 text-right font-medium">Elev</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--hairline)] tabular-nums">
-              {data.recent_runs.map((run) => (
-                <tr key={run.strava_id}>
-                  <td className="whitespace-nowrap py-3 pr-3 text-[var(--text-secondary)]">
-                    {run.run_date}
-                  </td>
-                  <td className="max-w-[240px] truncate py-3 pr-3 font-medium text-[var(--text-primary)]">
-                    {run.name}
-                  </td>
-                  <td className="py-3 pr-3">
-                    <RunTypeTag type={run.run_type} />
-                  </td>
-                  <td className="py-3 pr-3 text-right font-semibold text-[var(--text-primary)]">
-                    {run.distance_km.toFixed(2)} km
-                  </td>
-                  <td className="py-3 pr-3 text-right text-[var(--text-secondary)]">
-                    {run.duration_fmt}
-                  </td>
-                  <td className="py-3 pr-3 text-right font-medium text-[var(--accent)]">
-                    {run.pace_fmt}/km
-                  </td>
-                  <td className="py-3 pr-3 text-right text-[var(--text-secondary)]">
-                    {run.avg_hr ? `${run.avg_hr} bpm` : "—"}
-                  </td>
-                  <td className="py-3 text-right text-[var(--text-tertiary)]">
-                    +{Math.round(run.elevation_m)}m
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              {/* Mobile List */}
+              <div className="divide-y divide-[var(--hairline)] sm:hidden">
+                {visibleRuns.map((run) => {
+                  const isConfirming = confirmDeleteId === run.strava_id;
+                  const isDeleting = deletingId === run.strava_id;
+                  return (
+                    <div
+                      key={run.strava_id}
+                      className="flex items-center justify-between gap-2.5 py-3 first:pt-0 last:pb-0"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-[var(--text-primary)]">
+                          {run.name}
+                        </p>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                          <span className="tabular-nums">{run.run_date}</span>
+                          <RunTypeTag type={run.run_type} />
+                        </div>
+                      </div>
+
+                      {isConfirming ? (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmDelete(run.strava_id, run.name)}
+                            disabled={isDeleting}
+                            className="rounded-full px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                            style={{
+                              backgroundColor: "var(--danger-soft)",
+                              color: "var(--danger)",
+                            }}
+                          >
+                            {isDeleting ? "..." : "Remove"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={isDeleting}
+                            className="btn-subtle rounded-full px-2.5 py-1 text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex shrink-0 items-center gap-2">
+                          <div className="text-right tabular-nums">
+                            <p className="text-sm font-semibold text-[var(--text-primary)]">
+                              {run.distance_km.toFixed(1)} km
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)]">
+                              {run.pace_fmt}/km {run.avg_hr ? `· ${Math.round(run.avg_hr)} bpm` : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmClearAll(false);
+                              setConfirmDeleteId(run.strava_id);
+                            }}
+                            aria-label={`Remove ${run.name}`}
+                            className="rounded-lg p-1.5 text-[var(--text-tertiary)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto sm:block">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--hairline)] text-[11px] uppercase tracking-wider text-[var(--text-tertiary)]">
+                      <th className="pb-2.5 pr-3 font-medium">Date</th>
+                      <th className="pb-2.5 pr-3 font-medium">Activity</th>
+                      <th className="pb-2.5 pr-3 font-medium">Type</th>
+                      <th className="pb-2.5 pr-3 text-right font-medium">Distance</th>
+                      <th className="pb-2.5 pr-3 text-right font-medium">Time</th>
+                      <th className="pb-2.5 pr-3 text-right font-medium">Pace</th>
+                      <th className="pb-2.5 pr-3 text-right font-medium">Avg HR</th>
+                      <th className="pb-2.5 pr-3 text-right font-medium">Elev</th>
+                      <th className="pb-2.5 text-right font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--hairline)] tabular-nums">
+                    {visibleRuns.map((run) => {
+                      const isConfirming = confirmDeleteId === run.strava_id;
+                      const isDeleting = deletingId === run.strava_id;
+                      return (
+                        <tr key={run.strava_id}>
+                          <td className="whitespace-nowrap py-3 pr-3 text-[var(--text-secondary)]">
+                            {run.run_date}
+                          </td>
+                          <td className="max-w-[240px] truncate py-3 pr-3 font-medium text-[var(--text-primary)]">
+                            {run.name}
+                          </td>
+                          <td className="py-3 pr-3">
+                            <RunTypeTag type={run.run_type} />
+                          </td>
+                          <td className="py-3 pr-3 text-right font-semibold text-[var(--text-primary)]">
+                            {run.distance_km.toFixed(2)} km
+                          </td>
+                          <td className="py-3 pr-3 text-right text-[var(--text-secondary)]">
+                            {run.duration_fmt}
+                          </td>
+                          <td className="py-3 pr-3 text-right font-medium text-[var(--accent)]">
+                            {run.pace_fmt}/km
+                          </td>
+                          <td className="py-3 pr-3 text-right text-[var(--text-secondary)]">
+                            {run.avg_hr ? `${run.avg_hr} bpm` : "—"}
+                          </td>
+                          <td className="py-3 pr-3 text-right text-[var(--text-tertiary)]">
+                            +{Math.round(run.elevation_m)}m
+                          </td>
+                          <td className="whitespace-nowrap py-3 text-right">
+                            {isConfirming ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmDelete(run.strava_id, run.name)}
+                                  disabled={isDeleting}
+                                  className="rounded-full px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                                  style={{
+                                    backgroundColor: "var(--danger-soft)",
+                                    color: "var(--danger)",
+                                  }}
+                                >
+                                  {isDeleting ? "..." : "Remove"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  disabled={isDeleting}
+                                  className="btn-subtle rounded-full px-2 py-1 text-[11px]"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmClearAll(false);
+                                  setConfirmDeleteId(run.strava_id);
+                                }}
+                                aria-label={`Remove ${run.name}`}
+                                title="Remove activity"
+                                className="inline-flex rounded-lg p-1.5 text-[var(--text-tertiary)] transition hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {data.recent_runs.length > 25 && (
+                <div className="mt-4 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRuns((v) => !v)}
+                    className="btn-subtle rounded-full px-4 py-1.5 text-xs font-medium text-[var(--text-secondary)]"
+                  >
+                    {showAllRuns
+                      ? "Show latest 25"
+                      : `Show all ${data.recent_runs.length} activities`}
+                  </button>
+                </div>
+              )}
+            </>
+          );
+        })()}
       </GlassCard>
     </div>
   );

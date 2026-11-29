@@ -88,6 +88,14 @@ export const api = {
     request<DashboardData>(
       `/api/dashboard?range_key=${encodeURIComponent(rangeKey)}&run_type=${encodeURIComponent(runType)}`
     ),
+  deleteActivity: (stravaId: number) =>
+    request<{ ok: boolean; deleted_strava_id: number }>(`/api/activities/${stravaId}`, {
+      method: "DELETE",
+    }),
+  deleteAllActivities: () =>
+    request<{ ok: boolean; deleted_count: number }>("/api/activities", {
+      method: "DELETE",
+    }),
 
   efficiency: (rangeKey: string) =>
     request<EfficiencyData>(`/api/efficiency?range_key=${encodeURIComponent(rangeKey)}`),

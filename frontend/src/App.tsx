@@ -225,6 +225,26 @@ export default function App() {
     await Promise.all([loadDashboard(), loadEfficiency(), loadSecondary()]);
   };
 
+  const handleDeleteActivity = async (stravaId: number, name: string) => {
+    try {
+      await api.deleteActivity(stravaId);
+      showBanner(`Removed "${name}".`, "info");
+      await refreshAll();
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : "Could not remove activity.", "error");
+    }
+  };
+
+  const handleClearAllActivities = async () => {
+    try {
+      const res = await api.deleteAllActivities();
+      showBanner(`Removed ${res.deleted_count} activities.`, "info");
+      await refreshAll();
+    } catch (err) {
+      showBanner(err instanceof Error ? err.message : "Could not clear activities.", "error");
+    }
+  };
+
   const handleQuickSync = async () => {
     if (stravaStatus?.connected) {
       setSyncingQuick(true);
@@ -405,6 +425,8 @@ export default function App() {
                     onRunTypeChange={setDashRunType}
                     onOpenAccount={() => setAccountOpen(true)}
                     onNavigate={handleSelectTab}
+                    onDeleteActivity={handleDeleteActivity}
+                    onClearAllActivities={handleClearAllActivities}
                   />
                 )}
                 {displayedTab === "habits" && (

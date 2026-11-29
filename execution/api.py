@@ -18,7 +18,11 @@ from pydantic import BaseModel, Field
 
 from execution.coach import clear_coach_history, get_coach_history, send_coach_message
 from execution.config import FRONTEND_URL, verify_oauth_state
-from execution.dashboard_metrics import get_dashboard_data
+from execution.dashboard_metrics import (
+    delete_activity,
+    delete_all_activities,
+    get_dashboard_data,
+)
 from execution.db import init_db
 from execution.efficiency import analyze_efficiency
 from execution.habits import (
@@ -218,6 +222,24 @@ def api_dashboard(
         start_date=start_date,
         end_date=end_date,
     )
+
+
+@app.delete("/api/activities/{strava_id}")
+def api_delete_activity(
+    strava_id: int,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    if not delete_activity(user["id"], strava_id):
+        raise HTTPException(status_code=404, detail="Activity not found.")
+    return {"ok": True, "deleted_strava_id": strava_id}
+
+
+@app.delete("/api/activities")
+def api_delete_all_activities(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    deleted_count = delete_all_activities(user["id"])
+    return {"ok": True, "deleted_count": deleted_count}
 
 
 # ---------------------------------------------------------------------------

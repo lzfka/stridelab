@@ -284,7 +284,7 @@ def get_dashboard_data(
     ]
 
     recent_runs = []
-    for r in reversed(runs[-25:]):
+    for r in reversed(runs):
         dist_km = r["distance_m"] / 1000.0
         pace_s = r["moving_time_s"] / max(dist_km, 0.01)
         recent_runs.append(
@@ -328,3 +328,39 @@ def get_dashboard_data(
         "personal_bests": _compute_personal_bests(all_runs),
         "recent_runs": recent_runs,
     }
+
+
+def delete_activity(user_id: int, strava_id: int) -> bool:
+    """Delete a single activity by strava_id for the owner and unlink any journal refs."""
+    with get_db() as db:
+        existing = db.fetchone(
+            "SELECT id FROM activities WHERE user_id = ? AND strava_id = ?",
+            (user_id, strava_id),
+        )
+        if not existing:
+            return False
+        db.execute(
+            "DELETE FROM activities WHERE user_id = ? AND strava_id = ?",
+            (user_id, strava_id),
+        )
+        db.execute(
+            "UPDATE journal_entries SET activity_strava_id = NULL WHERE user_id = ? AND activity_strava_id = ?",
+            (user_id, strava_id),
+        )
+    return True
+
+
+def delete_all_activities(user_id: int) -> int:
+    """Delete all activities for the owner and unlink any journal refs."""
+    with get_db() as db:
+        row = db.fetchone(
+            "SELECT COUNT(*) AS cnt FROM activities WHERE user_id = ?",
+            (user_id,),
+        )
+        count = int(row["cnt"]) if row else 0
+        db.execute("DELETE FROM activities WHERE user_id = ?", (user_id,))
+        db.execute(
+            "UPDATE journal_entries SET activity_strava_id = NULL WHERE user_id = ?",
+            (user_id,),
+        )
+    return count
