@@ -4,6 +4,7 @@ export type ThemeMode = "dark" | "light";
 
 interface ThemeContextValue {
   theme: ThemeMode;
+  setTheme: (next: ThemeMode) => void;
   toggleTheme: () => void;
   chart: {
     grid: string;
@@ -37,19 +38,24 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [theme]);
 
-  const toggleTheme = () => {
+  const applyThemeTransition = (next: ThemeMode) => {
+    if (next === theme) return;
     const root = document.documentElement;
     if (timerRef.current) window.clearTimeout(timerRef.current);
 
     root.classList.add("theme-fading");
     timerRef.current = window.setTimeout(() => {
-      setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+      setTheme(next);
       window.requestAnimationFrame(() => {
         timerRef.current = window.setTimeout(() => {
           root.classList.remove("theme-fading");
         }, 160);
       });
     }, 110);
+  };
+
+  const toggleTheme = () => {
+    applyThemeTransition(theme === "dark" ? "light" : "dark");
   };
 
   const isDark = theme === "dark";
@@ -74,7 +80,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, chart }}>
+    <ThemeContext.Provider value={{ theme, setTheme: applyThemeTransition, toggleTheme, chart }}>
       {children}
     </ThemeContext.Provider>
   );

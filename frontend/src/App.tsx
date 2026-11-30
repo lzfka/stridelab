@@ -1,42 +1,94 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
+  Bell,
   BookOpen,
   CalendarCheck,
   CheckSquare,
   Compass,
+  Footprints,
   Gauge,
-  Moon,
+  LogOut,
+  Monitor,
   Plus,
   RefreshCw,
-  Sun,
+  Settings,
   User as UserIcon,
+  WifiOff,
 } from "lucide-react";
-import { api } from "./api";
-import { AccountModal } from "./components/AccountModal";
-import { DashboardTab } from "./components/DashboardTab";
-import { EfficiencyTab } from "./components/EfficiencyTab";
-import { HabitsTab } from "./components/HabitsTab";
-import { JournalTab } from "./components/JournalTab";
-import { LandingScreen } from "./components/LandingScreen";
-import { PredictorTab } from "./components/PredictorTab";
-import { ProfileModal } from "./components/ProfileModal";
+import { api, getCachedUser, getStoredToken, setCachedUser } from "./api";
+import { AuthScreen } from "./components/AuthScreen";
+import type { SettingsSection } from "./components/SettingsTab";
+import type { ShareMilestonePayload } from "./components/ShareCardModal";
 import { StrideLogo } from "./components/StrideLogo";
-import { TrainingPlanTab } from "./components/TrainingPlanTab";
-import { useTheme } from "./ThemeContext";
+import { getNotificationPermission, showLocalNotification } from "./push";
+
+const DashboardTab = lazy(() =>
+  import("./components/DashboardTab").then((m) => ({ default: m.DashboardTab }))
+);
+const EfficiencyTab = lazy(() =>
+  import("./components/EfficiencyTab").then((m) => ({ default: m.EfficiencyTab }))
+);
+const HabitsTab = lazy(() =>
+  import("./components/HabitsTab").then((m) => ({ default: m.HabitsTab }))
+);
+const JournalTab = lazy(() =>
+  import("./components/JournalTab").then((m) => ({ default: m.JournalTab }))
+);
+const PredictorTab = lazy(() =>
+  import("./components/PredictorTab").then((m) => ({ default: m.PredictorTab }))
+);
+const TrainingPlanTab = lazy(() =>
+  import("./components/TrainingPlanTab").then((m) => ({ default: m.TrainingPlanTab }))
+);
+const SettingsTab = lazy(() =>
+  import("./components/SettingsTab").then((m) => ({ default: m.SettingsTab }))
+);
+const RunDetailDrawer = lazy(() =>
+  import("./components/RunDetailDrawer").then((m) => ({ default: m.RunDetailDrawer }))
+);
+const ManualRunModal = lazy(() =>
+  import("./components/ManualRunModal").then((m) => ({ default: m.ManualRunModal }))
+);
+const ShareCardModal = lazy(() =>
+  import("./components/ShareCardModal").then((m) => ({ default: m.ShareCardModal }))
+);
 import type {
+  ActivityDetail,
   CoachPayload,
   DashboardData,
   EfficiencyData,
   HabitsPayload,
   JournalPayload,
+  NotificationSettingsPayload,
+  PersonalBest,
+  ProactiveCheckin,
+  RaceCountdownData,
   RacePredictorData,
+  ShoeItem,
   StravaStatus,
   TrainingPlanData,
   UserProfile,
 } from "./types";
 
-export type TabId = "dashboard" | "habits" | "efficiency" | "predictor" | "plan" | "journal";
+export type TabId =
+  | "dashboard"
+  | "habits"
+  | "efficiency"
+  | "predictor"
+  | "plan"
+  | "journal"
+  | "settings";
+
+const DEFAULT_RANGE_KEY = "stridelab_default_dash_range";
+
+function getStoredDefaultRange(): string {
+  const saved = localStorage.getItem(DEFAULT_RANGE_KEY);
+  if (saved && ["30d", "90d", "180d", "365d", "all"].includes(saved)) {
+    return saved;
+  }
+  return "30d";
+}
 
 const TABS: { id: TabId; label: string; shortLabel: string; icon: React.ReactNode }[] = [
   { id: "dashboard", label: "Home", shortLabel: "Home", icon: <Activity className="h-[18px] w-[18px]" /> },
@@ -48,25 +100,39 @@ const TABS: { id: TabId; label: string; shortLabel: string; icon: React.ReactNod
 ];
 
 export default function App() {
-  const { theme, toggleTheme } = useTheme();
+  const initialToken = getStoredToken();
+  const initialCachedUser = initialToken ? getCachedUser() : null;
 
-  const [loadingProfile, setLoadingProfile] = useState(true);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [entered, setEntered] = useState(false);
-  const [landingBlurring, setLandingBlurring] = useState(false);
+  const [checkingSession, setCheckingSession] = useState<boolean>(
+    Boolean(initialToken && !initialCachedUser)
+  );
+  const [user, setUser] = useState<UserProfile | null>(initialCachedUser);
+  const [authBlurring, setAuthBlurring] = useState(false);
   const [stravaStatus, setStravaStatus] = useState<StravaStatus | null>(null);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("profile");
+  const [notificationSettings, setNotificationSettings] =
+    useState<NotificationSettingsPayload | null>(null);
+  const [shoes, setShoes] = useState<ShoeItem[]>([]);
+  const [coachCheckin, setCoachCheckin] = useState<ProactiveCheckin | null>(null);
+  const [raceCountdown, setRaceCountdown] = useState<RaceCountdownData | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+  const [manualRunOpen, setManualRunOpen] = useState(false);
+  const [sharePayload, setSharePayload] = useState<ShareMilestonePayload | null>(null);
+  const [pendingCoachPrompt, setPendingCoachPrompt] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(
+    typeof navigator !== "undefined" ? !navigator.onLine : false
+  );
 
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [displayedTab, setDisplayedTab] = useState<TabId>("dashboard");
   const [tabBlurring, setTabBlurring] = useState(false);
   const blurTimerRef = useRef<number | null>(null);
-  const landingTimerRef = useRef<number | null>(null);
+  const authTimerRef = useRef<number | null>(null);
+  const lastMainTabRef = useRef<TabId>("dashboard");
 
-  const [dashRange, setDashRange] = useState("all");
+  const [defaultDashRange, setDefaultDashRange] = useState<string>(() => getStoredDefaultRange());
+  const [dashRange, setDashRange] = useState<string>(() => getStoredDefaultRange());
   const [dashRunType, setDashRunType] = useState("all");
   const [effRange, setEffRange] = useState("all");
 
@@ -84,7 +150,6 @@ export default function App() {
   const [loadingPred, setLoadingPred] = useState(false);
   const [loadingPlan, setLoadingPlan] = useState(false);
   const [loadingJournal, setLoadingJournal] = useState(false);
-  const [syncingQuick, setSyncingQuick] = useState(false);
   const [banner, setBanner] = useState<{
     text: string;
     tone: "info" | "error";
@@ -95,6 +160,9 @@ export default function App() {
     setBanner({ text, tone, leaving: false });
 
   const handleSelectTab = (next: TabId) => {
+    if (next !== "settings") {
+      lastMainTabRef.current = next;
+    }
     if (next === activeTab) return;
     setActiveTab(next);
     if (blurTimerRef.current) window.clearTimeout(blurTimerRef.current);
@@ -104,6 +172,52 @@ export default function App() {
       setTabBlurring(false);
     }, 90);
   };
+
+  const openSettings = (section: SettingsSection = "profile") => {
+    setSettingsSection(section);
+    handleSelectTab("settings");
+  };
+
+  const handleDefaultDashRangeChange = (nextRange: string) => {
+    localStorage.setItem(DEFAULT_RANGE_KEY, nextRange);
+    setDefaultDashRange(nextRange);
+    setDashRange(nextRange);
+  };
+
+  const handleAuthenticated = (nextUser: UserProfile) => {
+    if (authTimerRef.current) window.clearTimeout(authTimerRef.current);
+    setAuthBlurring(true);
+    authTimerRef.current = window.setTimeout(() => {
+      setUser(nextUser);
+      setDashRange(getStoredDefaultRange());
+      setDashRunType("all");
+      setActiveTab("dashboard");
+      setDisplayedTab("dashboard");
+      setAuthBlurring(false);
+    }, 260);
+  };
+
+  // Disable scrolling on mobile during loading and sign-in screens
+  useEffect(() => {
+    const locked = checkingSession || !user;
+    document.documentElement.classList.toggle("mobile-scroll-lock", locked);
+    document.body.classList.toggle("mobile-scroll-lock", locked);
+    return () => {
+      document.documentElement.classList.remove("mobile-scroll-lock");
+      document.body.classList.remove("mobile-scroll-lock");
+    };
+  }, [checkingSession, user]);
+
+  useEffect(() => {
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!banner || banner.leaving) return;
@@ -118,47 +232,50 @@ export default function App() {
     };
   }, [banner]);
 
-  const loadOwnerProfile = useCallback(() => {
-    setLoadingProfile(true);
-    setProfileError(null);
-    api
-      .profile()
-      .then((res) => {
-        setUser(res.user);
-        setStravaStatus(res.strava);
-      })
-      .catch((err) => {
-        setProfileError(err instanceof Error ? err.message : "Could not connect to StrideLab API.");
-      })
-      .finally(() => setLoadingProfile(false));
-  }, []);
-
-  const handleEnterApp = () => {
-    if (landingTimerRef.current) window.clearTimeout(landingTimerRef.current);
-    setLandingBlurring(true);
-    landingTimerRef.current = window.setTimeout(() => {
-      setEntered(true);
-      setActiveTab("dashboard");
-      setDisplayedTab("dashboard");
-      setLandingBlurring(false);
-    }, 260);
-  };
-
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const stravaParam = params.get("strava");
+    const tabParam = params.get("tab") as TabId | null;
+    if (
+      tabParam &&
+      ["dashboard", "habits", "efficiency", "predictor", "plan", "journal", "settings"].includes(
+        tabParam
+      )
+    ) {
+      setActiveTab(tabParam);
+      setDisplayedTab(tabParam);
+      window.history.replaceState({}, "", "/");
+    }
     if (stravaParam === "connected") {
-      setEntered(true);
       showBanner("Strava connected and synced.", "info");
       window.history.replaceState({}, "", "/");
     } else if (stravaParam === "error") {
-      setEntered(true);
       showBanner("Strava connection failed.", "error");
       window.history.replaceState({}, "", "/");
     }
 
-    loadOwnerProfile();
-  }, [loadOwnerProfile]);
+    const token = getStoredToken();
+    if (!token) {
+      setCheckingSession(false);
+      return;
+    }
+
+    api
+      .me()
+      .then((res) => {
+        setUser(res.user);
+        setCachedUser(res.user);
+        setStravaStatus(res.strava);
+      })
+      .catch(() => {
+        // Keep cached user if strictly offline; otherwise clear expired session
+        if (navigator.onLine) {
+          api.logout();
+          setUser(null);
+        }
+      })
+      .finally(() => setCheckingSession(false));
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
@@ -187,13 +304,17 @@ export default function App() {
     setLoadingPlan(true);
     setLoadingJournal(true);
     try {
-      const [status, hab, pred, plan, coach, jour] = await Promise.all([
+      const [status, hab, pred, plan, coach, jour, notif, shoeRes, chk, raceCd] = await Promise.all([
         api.stravaStatus(),
         api.habitsList(),
         api.predictions(),
         api.trainingPlan(),
         api.coachHistory(),
         api.journalList(),
+        api.notificationsSettings().catch(() => null),
+        api.shoesList().catch(() => ({ shoes: [] })),
+        api.coachCheckin().catch(() => null),
+        api.raceCountdown().catch(() => null),
       ]);
       setStravaStatus(status);
       setHabitsData(hab);
@@ -201,6 +322,10 @@ export default function App() {
       setPlanData(plan);
       setCoachData(coach);
       setJournalData(jour);
+      if (notif) setNotificationSettings(notif);
+      setShoes(shoeRes.shoes || []);
+      if (chk) setCoachCheckin(chk);
+      if (raceCd) setRaceCountdown(raceCd);
     } finally {
       setLoadingHabits(false);
       setLoadingPred(false);
@@ -220,6 +345,37 @@ export default function App() {
   useEffect(() => {
     if (user) loadEfficiency();
   }, [user, loadEfficiency]);
+
+  // Foreground daily agenda reminder fallback when app is open
+  useEffect(() => {
+    if (!user || !notificationSettings?.prefs.enabled) return;
+    if (getNotificationPermission() !== "granted") return;
+
+    const checkAndNotify = async () => {
+      const nowMy = new Date(Date.now() + 8 * 3600 * 1000);
+      const todayIso = nowMy.toISOString().slice(0, 10);
+      const hhmm = nowMy.toISOString().slice(11, 16);
+      if (hhmm < notificationSettings.prefs.reminder_time) return;
+      if (notificationSettings.prefs.last_sent_date === todayIso) return;
+
+      const localKey = `stridelab_reminded_${user.id}_${todayIso}`;
+      if (localStorage.getItem(localKey)) return;
+
+      try {
+        const fresh = await api.notificationsSettings();
+        setNotificationSettings(fresh);
+        if (!fresh.prefs.enabled || fresh.prefs.last_sent_date === todayIso) return;
+        const shown = await showLocalNotification(fresh.agenda.notification);
+        if (shown) localStorage.setItem(localKey, "1");
+      } catch {
+        // ignore transient network failures
+      }
+    };
+
+    checkAndNotify();
+    const timer = window.setInterval(checkAndNotify, 30_000);
+    return () => window.clearInterval(timer);
+  }, [user, notificationSettings?.prefs.enabled, notificationSettings?.prefs.reminder_time, notificationSettings?.prefs.last_sent_date]);
 
   const refreshAll = async () => {
     await Promise.all([loadDashboard(), loadEfficiency(), loadSecondary()]);
@@ -245,27 +401,35 @@ export default function App() {
     }
   };
 
-  const handleQuickSync = async () => {
-    if (stravaStatus?.connected) {
-      setSyncingQuick(true);
-      try {
-        const res = await api.stravaSync();
-        showBanner(`Synced ${res.synced_runs} runs.`, "info");
-        await refreshAll();
-      } catch (err) {
-        showBanner(err instanceof Error ? err.message : "Strava sync failed.", "error");
-      } finally {
-        setSyncingQuick(false);
-      }
-      return;
-    }
-
-    setAccountOpen(true);
+  const handleLoggedOut = () => {
+    if (authTimerRef.current) window.clearTimeout(authTimerRef.current);
+    setAuthBlurring(true);
+    authTimerRef.current = window.setTimeout(() => {
+      setUser(null);
+      setStravaStatus(null);
+      setNotificationSettings(null);
+      setShoes([]);
+      setCoachCheckin(null);
+      setRaceCountdown(null);
+      setSelectedRunId(null);
+      setManualRunOpen(false);
+      setSharePayload(null);
+      setDashRange(getStoredDefaultRange());
+      setDashRunType("all");
+      setDashboardData(null);
+      setHabitsData(null);
+      setEfficiencyData(null);
+      setPredictorData(null);
+      setPlanData(null);
+      setCoachData(null);
+      setJournalData(null);
+      setAuthBlurring(false);
+    }, 260);
   };
 
-  if (loadingProfile) {
+  if (checkingSession) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="fixed inset-0 flex h-[100dvh] items-center justify-center overflow-hidden overscroll-none">
         <div className="canvas-backdrop" />
         <div
           aria-label="Loading StrideLab"
@@ -276,29 +440,7 @@ export default function App() {
   }
 
   if (!user) {
-    return (
-      <div className="flex min-h-screen items-center justify-center px-4">
-        <div className="canvas-backdrop" />
-        <div className="glass-surface relative z-10 max-w-sm rounded-[24px] p-6 text-center">
-          <p className="text-sm font-medium text-[var(--text-primary)]">
-            Unable to load StrideLab
-          </p>
-          {profileError && (
-            <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{profileError}</p>
-          )}
-          <button
-            onClick={loadOwnerProfile}
-            className="btn-accent mt-4 rounded-full px-5 py-2.5 text-xs"
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!entered) {
-    return <LandingScreen user={user} exiting={landingBlurring} onEnter={handleEnterApp} />;
+    return <AuthScreen exiting={authBlurring} onAuthenticated={handleAuthenticated} />;
   }
 
   const initials = user.name
@@ -308,11 +450,97 @@ export default function App() {
     .slice(0, 2)
     .toUpperCase();
 
+  const handleSharePb = (pb: PersonalBest | null) => {
+    if (pb) {
+      setSharePayload({
+        kind: "pb",
+        kicker: `${pb.label} Personal Best`,
+        headline: pb.time_fmt,
+        subheadline: `${pb.pace_fmt}/km · ${pb.run_name}`,
+        stats: [
+          { label: "Distance", value: `${pb.distance_km} km` },
+          { label: "Avg Pace", value: `${pb.pace_fmt}/km` },
+          { label: "Date", value: pb.run_date },
+          { label: "Streak", value: `${dashboardData?.summary.weekly_streak ?? 0} wks` },
+        ],
+        athleteName: user.name,
+      });
+      return;
+    }
+    handleShareSummary();
+  };
+
+  const handleShareSummary = () => {
+    if (!dashboardData) return;
+    const s = dashboardData.summary;
+    const rangeLabel =
+      dashRange === "30d"
+        ? "Last 30 Days"
+        : dashRange === "90d"
+        ? "Last 90 Days"
+        : dashRange === "180d"
+        ? "Last 6 Months"
+        : dashRange === "365d"
+        ? "Last 1 Year"
+        : "All-Time";
+    setSharePayload({
+      kind: "summary",
+      kicker: rangeLabel,
+      headline: `${s.total_distance_km.toFixed(1)} km`,
+      subheadline: `${s.total_runs} runs · ${s.weekly_streak}-week streak`,
+      stats: [
+        { label: "Avg Pace", value: `${s.avg_pace_fmt}/km` },
+        { label: "Moving Time", value: `${s.total_time_hours} hrs` },
+        { label: "Elevation", value: `+${Math.round(s.total_elevation_m)} m` },
+        { label: "Longest Run", value: `${s.longest_run_km.toFixed(1)} km` },
+      ],
+      athleteName: user.name,
+    });
+  };
+
+  const handleShareRun = (detail: ActivityDetail) => {
+    setSharePayload({
+      kind: "run",
+      kicker: detail.run_type.replace("_", " "),
+      headline: `${detail.distance_km.toFixed(2)} km`,
+      subheadline: `${detail.name} · ${detail.run_date}`,
+      stats: [
+        { label: "Avg Pace", value: `${detail.pace_fmt}/km` },
+        { label: "Moving Time", value: detail.duration_fmt },
+        { label: "Avg HR", value: detail.avg_hr ? `${Math.round(detail.avg_hr)} bpm` : "—" },
+        { label: "Elevation", value: `+${Math.round(detail.elevation_m)} m` },
+      ],
+      athleteName: user.name,
+    });
+  };
+
+  const handleCheckinAction = (chk: ProactiveCheckin) => {
+    if (chk.action_type === "open_shoes") {
+      openSettings("shoes");
+      return;
+    }
+    if (chk.coach_prompt) {
+      setPendingCoachPrompt(chk.coach_prompt);
+      handleSelectTab("plan");
+    }
+  };
+
+  const handleToggleRaceChecklist = async (raceKey: string, itemKey: string) => {
+    const updated = await api.raceCountdownToggle(raceKey, itemKey);
+    setRaceCountdown(updated);
+  };
+
   return (
     <>
       <div className="canvas-backdrop" />
 
-      <div className="animate-slide-up relative z-10 min-h-screen pb-28 md:pb-12">
+      <div
+        className={`${
+          authBlurring ? "animate-slide-up-exit" : "animate-slide-up"
+        } relative z-10 min-h-screen ${
+          activeTab === "settings" ? "pb-10" : "pb-28 md:pb-12"
+        }`}
+      >
         <div className="mx-auto max-w-[1340px] px-4 pt-4 sm:px-6 lg:px-8">
           {/* Payno Top Greeting Header */}
           <header className="mb-6 flex items-center justify-between gap-3">
@@ -324,35 +552,56 @@ export default function App() {
                 </p>
                 <h1 className="text-base font-medium tracking-[-0.015em] text-[var(--text-primary)] sm:text-lg">
                   {user.name}
+                  {user.is_demo && (
+                    <span className="ml-2 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                      Demo
+                    </span>
+                  )}
                 </h1>
               </div>
             </div>
 
             {/* Right Circular Frosted Action Buttons */}
             <div className="relative flex items-center gap-2">
-              <button
-                onClick={handleQuickSync}
-                disabled={syncingQuick}
-                title={stravaStatus?.connected ? "Sync Runs" : "Data Sync"}
-                className="glass-circle-btn inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${syncingQuick ? "animate-spin" : ""}`} />
-                <span className="hidden sm:inline">
-                  {stravaStatus?.connected ? "Sync" : "Data Sync"}
+              {isOffline && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: "var(--warning-soft)",
+                    color: "var(--warning)",
+                  }}
+                >
+                  <WifiOff className="h-3 w-3" />
+                  <span>Offline</span>
                 </span>
-              </button>
-
+              )}
               <button
-                onClick={toggleTheme}
-                aria-label="Toggle Light/Dark Mode"
-                className="glass-circle-btn flex h-10 w-10 items-center justify-center rounded-full"
+                onClick={() => openSettings(settingsSection)}
+                aria-label="Settings"
+                title="Settings"
+                className="glass-circle-btn relative flex h-10 w-10 items-center justify-center rounded-full"
+                style={
+                  activeTab === "settings"
+                    ? {
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-contrast)",
+                        borderColor: "transparent",
+                      }
+                    : undefined
+                }
               >
-                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                <Settings className="h-4 w-4" />
+                {notificationSettings?.prefs.enabled && activeTab !== "settings" && (
+                  <span
+                    className="absolute right-2 top-2 h-2 w-2 rounded-full"
+                    style={{ backgroundColor: "var(--positive)" }}
+                  />
+                )}
               </button>
 
               <button
                 onClick={() => setProfileMenuOpen((v) => !v)}
-                aria-label="Profile Menu"
+                aria-label="Account Menu"
                 className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-white/75 text-xs font-semibold text-white shadow-sm transition active:scale-95"
                 style={{
                   backgroundColor: user.avatar_color || "var(--accent)",
@@ -404,6 +653,27 @@ export default function App() {
                     </button>
                   );
                 })}
+                <div className="my-0.5 h-px w-6 bg-[var(--hairline)]" />
+                <button
+                  onClick={() => openSettings(settingsSection)}
+                  title="Settings"
+                  aria-label="Settings"
+                  className="group relative flex h-11 w-11 items-center justify-center rounded-full transition-all duration-150"
+                  style={
+                    activeTab === "settings"
+                      ? {
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-contrast)",
+                          boxShadow: "0 8px 18px -6px rgba(34, 54, 97, 0.45)",
+                        }
+                      : { color: "var(--text-secondary)" }
+                  }
+                >
+                  <Settings className="h-[18px] w-[18px]" />
+                  <span className="pointer-events-none absolute left-14 z-30 whitespace-nowrap rounded-full border border-[var(--nav-tooltip-border)] bg-[var(--nav-tooltip-bg)] px-3 py-1 text-[11px] font-medium text-[var(--text-primary)] opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
+                    Settings
+                  </span>
+                </button>
               </nav>
             </aside>
 
@@ -413,17 +683,36 @@ export default function App() {
                 className="blur-transition-shell"
                 data-blurring={tabBlurring ? "true" : "false"}
               >
-                {displayedTab === "dashboard" && (
+                <Suspense
+                  fallback={
+                    <div className="space-y-4">
+                      <div className="glass-surface h-44 animate-pulse rounded-[24px]" />
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div className="glass-surface h-56 animate-pulse rounded-[24px]" />
+                        <div className="glass-surface h-56 animate-pulse rounded-[24px]" />
+                      </div>
+                    </div>
+                  }
+                >
+                  {displayedTab === "dashboard" && (
                   <DashboardTab
                     data={dashboardData}
                     habits={habitsData}
+                    checkin={coachCheckin}
+                    raceCountdown={raceCountdown}
                     weeklyGoalKm={user.weekly_goal_km || 30}
                     loading={loadingDash}
                     rangeKey={dashRange}
                     runType={dashRunType}
                     onRangeChange={setDashRange}
                     onRunTypeChange={setDashRunType}
-                    onOpenAccount={() => setAccountOpen(true)}
+                    onOpenAccount={() => openSettings("sync")}
+                    onOpenManualRun={() => setManualRunOpen(true)}
+                    onSelectRun={(id) => setSelectedRunId(id)}
+                    onSharePb={handleSharePb}
+                    onShareSummary={handleShareSummary}
+                    onCheckinAction={handleCheckinAction}
+                    onToggleRaceChecklist={handleToggleRaceChecklist}
                     onNavigate={handleSelectTab}
                     onDeleteActivity={handleDeleteActivity}
                     onClearAllActivities={handleClearAllActivities}
@@ -448,82 +737,116 @@ export default function App() {
                     plan={planData}
                     coach={coachData}
                     loading={loadingPlan}
-                    onPlanUpdated={setPlanData}
+                    pendingCoachPrompt={pendingCoachPrompt}
+                    onPendingPromptConsumed={() => setPendingCoachPrompt(null)}
+                    onPlanUpdated={(nextPlan) => {
+                      setPlanData(nextPlan);
+                      api.raceCountdown().then(setRaceCountdown).catch(() => {});
+                    }}
                     onCoachUpdated={setCoachData}
                   />
                 )}
                 {displayedTab === "journal" && (
-                  <JournalTab data={journalData} loading={loadingJournal} onUpdated={setJournalData} />
+                  <JournalTab
+                    data={journalData}
+                    loading={loadingJournal}
+                    onUpdated={(nextJournal) => {
+                      setJournalData(nextJournal);
+                      api.coachCheckin().then(setCoachCheckin).catch(() => {});
+                    }}
+                  />
                 )}
+                {displayedTab === "settings" && (
+                  <SettingsTab
+                    user={user}
+                    stravaStatus={stravaStatus}
+                    notificationSettings={notificationSettings}
+                    shoes={shoes}
+                    activeSection={settingsSection}
+                    defaultDashRange={defaultDashRange}
+                    onSectionChange={setSettingsSection}
+                    onProfileSaved={(updated) => {
+                      setUser(updated);
+                      setCachedUser(updated);
+                    }}
+                    onNotificationSettingsUpdated={setNotificationSettings}
+                    onShoesUpdated={(nextShoes) => {
+                      setShoes(nextShoes);
+                      api.coachCheckin().then(setCoachCheckin).catch(() => {});
+                    }}
+                    onDefaultDashRangeChange={handleDefaultDashRangeChange}
+                    onDataRefreshed={refreshAll}
+                    onBack={() => handleSelectTab(lastMainTabRef.current || "dashboard")}
+                    onSignOut={() => {
+                      api.logout();
+                      handleLoggedOut();
+                    }}
+                  />
+                )}
+                </Suspense>
               </main>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Viewport-Fixed Mobile Bottom Dock (rendered outside transformed wrapper so it ALWAYS stays fixed!) */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="glass-dock fixed inset-x-4 bottom-3 z-40 flex items-center justify-between rounded-full px-3 py-2 md:hidden"
-      >
-        <button
-          onClick={() => handleSelectTab("dashboard")}
-          className={`flex flex-1 flex-col items-center gap-0.5 py-1 transition ${
-            activeTab === "dashboard" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
-          }`}
+      {/* Viewport-Fixed Mobile Bottom Dock — 5 balanced items with centered Plus (hidden in Settings) */}
+      {activeTab !== "settings" && (
+        <nav
+          aria-label="Mobile Navigation"
+          className="glass-dock fixed inset-x-4 bottom-3 z-40 grid grid-cols-5 items-center rounded-full px-2 py-2 md:hidden"
         >
-          <Activity className="h-[18px] w-[18px]" />
-          <span className="text-[10px] font-medium">Home</span>
-        </button>
+          <button
+            onClick={() => handleSelectTab("dashboard")}
+            className={`flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "dashboard" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+            }`}
+          >
+            <Activity className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium">Home</span>
+          </button>
 
-        <button
-          onClick={() => handleSelectTab("habits")}
-          className={`flex flex-1 flex-col items-center gap-0.5 py-1 transition ${
-            activeTab === "habits" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
-          }`}
-        >
-          <CheckSquare className="h-[18px] w-[18px]" />
-          <span className="text-[10px] font-medium">Habits</span>
-        </button>
+          <button
+            onClick={() => handleSelectTab("habits")}
+            className={`flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "habits" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+            }`}
+          >
+            <CheckSquare className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium">Habits</span>
+          </button>
 
-        <button
-          onClick={() => handleSelectTab("efficiency")}
-          className={`flex flex-1 flex-col items-center gap-0.5 py-1 transition ${
-            activeTab === "efficiency" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
-          }`}
-        >
-          <Gauge className="h-[18px] w-[18px]" />
-          <span className="text-[10px] font-medium">Econ</span>
-        </button>
+          <div className="flex justify-center">
+            <button
+              onClick={() => handleSelectTab("plan")}
+              aria-label="AI Coach and Training Plan"
+              className="btn-accent flex h-12 w-12 items-center justify-center rounded-full shadow-lg"
+            >
+              <Plus className="h-5 w-5 stroke-[2.4]" />
+            </button>
+          </div>
 
-        <button
-          onClick={() => handleSelectTab("plan")}
-          aria-label="AI Coach and Training Plan"
-          className="btn-accent mx-1 flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-lg"
-        >
-          <Plus className="h-5 w-5 stroke-[2.4]" />
-        </button>
+          <button
+            onClick={() => handleSelectTab("predictor")}
+            className={`flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "predictor" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+            }`}
+          >
+            <Compass className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium">Race</span>
+          </button>
 
-        <button
-          onClick={() => handleSelectTab("predictor")}
-          className={`flex flex-1 flex-col items-center gap-0.5 py-1 transition ${
-            activeTab === "predictor" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
-          }`}
-        >
-          <Compass className="h-[18px] w-[18px]" />
-          <span className="text-[10px] font-medium">Race</span>
-        </button>
-
-        <button
-          onClick={() => handleSelectTab("journal")}
-          className={`flex flex-1 flex-col items-center gap-0.5 py-1 transition ${
-            activeTab === "journal" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
-          }`}
-        >
-          <BookOpen className="h-[18px] w-[18px]" />
-          <span className="text-[10px] font-medium">Log</span>
-        </button>
-      </nav>
+          <button
+            onClick={() => handleSelectTab("journal")}
+            className={`flex flex-col items-center gap-0.5 py-1 transition ${
+              activeTab === "journal" ? "text-[var(--accent)]" : "text-[var(--text-secondary)]"
+            }`}
+          >
+            <BookOpen className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium">Log</span>
+          </button>
+        </nav>
+      )}
 
       {/* Floating Overlay Warning / Status Banner (below top menu, overlaps interface with zero shift) */}
       {banner && (
@@ -556,48 +879,118 @@ export default function App() {
               <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                 {user.name}
               </p>
-              {user.bio && (
-                <p className="truncate text-[11px] text-[var(--text-secondary)]">{user.bio}</p>
-              )}
+              <p className="truncate text-[11px] text-[var(--text-secondary)]">{user.email}</p>
             </div>
             <button
               onClick={() => {
                 setProfileMenuOpen(false);
-                setProfileOpen(true);
+                handleSelectTab("efficiency");
               }}
-              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)]"
+              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)] md:hidden"
             >
-              <UserIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-              <span>Customize Profile</span>
+              <Gauge className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>Running Economy</span>
             </button>
             <button
               onClick={() => {
                 setProfileMenuOpen(false);
-                setAccountOpen(true);
+                openSettings("profile");
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)] md:mt-1"
+            >
+              <UserIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>Profile Customization</span>
+            </button>
+            <button
+              onClick={() => {
+                setProfileMenuOpen(false);
+                openSettings("notifications");
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)]"
+            >
+              <Bell className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>Notifications</span>
+            </button>
+            <button
+              onClick={() => {
+                setProfileMenuOpen(false);
+                openSettings("display");
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)]"
+            >
+              <Monitor className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>Display Settings</span>
+            </button>
+            <button
+              onClick={() => {
+                setProfileMenuOpen(false);
+                openSettings("shoes");
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)]"
+            >
+              <Footprints className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              <span>Running Shoes</span>
+            </button>
+            <button
+              onClick={() => {
+                setProfileMenuOpen(false);
+                openSettings("sync");
               }}
               className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--pill-active-bg)]"
             >
               <RefreshCw className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
               <span>Data Sync</span>
             </button>
+            <button
+              onClick={() => {
+                setProfileMenuOpen(false);
+                api.logout();
+                handleLoggedOut();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition hover:bg-[var(--danger-soft)]"
+              style={{ color: "var(--danger)" }}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign Out</span>
+            </button>
           </div>
         </>
       )}
 
-      <AccountModal
-        open={accountOpen}
-        onClose={() => setAccountOpen(false)}
-        user={user}
-        stravaStatus={stravaStatus}
-        onDataRefreshed={refreshAll}
-      />
+      <Suspense fallback={null}>
+        {selectedRunId !== null && (
+          <RunDetailDrawer
+            stravaId={selectedRunId}
+            shoes={shoes}
+            onClose={() => setSelectedRunId(null)}
+            onShoesUpdated={(nextShoes) => {
+              setShoes(nextShoes);
+              api.coachCheckin().then(setCoachCheckin).catch(() => {});
+            }}
+            onLogJournal={() => handleSelectTab("journal")}
+            onShareRun={(detail) => {
+              setSelectedRunId(null);
+              handleShareRun(detail);
+            }}
+          />
+        )}
 
-      <ProfileModal
-        open={profileOpen}
-        onClose={() => setProfileOpen(false)}
-        user={user}
-        onProfileSaved={(updated) => setUser(updated)}
-      />
+        {manualRunOpen && (
+          <ManualRunModal
+            open={manualRunOpen}
+            shoes={shoes}
+            onClose={() => setManualRunOpen(false)}
+            onCreated={async () => {
+              showBanner("Manual run logged!", "info");
+              await refreshAll();
+            }}
+          />
+        )}
+
+        {sharePayload && (
+          <ShareCardModal payload={sharePayload} onClose={() => setSharePayload(null)} />
+        )}
+      </Suspense>
     </>
   );
 }

@@ -1,10 +1,12 @@
 export interface UserProfile {
   id: number;
+  email: string;
   name: string;
   bio?: string;
   avatar_url?: string;
   avatar_color?: string;
   weekly_goal_km?: number;
+  is_demo: boolean;
 }
 
 export interface StravaStatus {
@@ -21,6 +23,7 @@ export interface StravaStatus {
 
 export interface DashboardSummary {
   total_runs: number;
+  all_time_runs?: number;
   total_distance_km: number;
   total_elevation_m: number;
   total_time_hours: number;
@@ -97,6 +100,7 @@ export interface RunRow {
   elevation_m: number;
   avg_hr: number | null;
   max_hr: number | null;
+  shoe_id?: number | null;
 }
 
 export interface DashboardData {
@@ -409,4 +413,147 @@ export interface CoachPayload {
   gemini_configured: boolean;
   messages: CoachMessage[];
   updated_plan?: TrainingPlanData | null;
+}
+
+export interface TodayAgenda {
+  date: string;
+  day_abbr: string;
+  day_label: string;
+  week_number: number | null;
+  week_phase: string | null;
+  run: {
+    title: string;
+    run_type: string;
+    distance_km: number;
+    target_pace: string;
+    description: string;
+  } | null;
+  strength: {
+    title: string;
+    focus: string;
+    optional: boolean;
+  } | null;
+  is_rest_day: boolean;
+  habits_total: number;
+  habits_done: number;
+  habits_pending: string[];
+  notification: {
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+  };
+}
+
+export interface NotificationPrefs {
+  enabled: boolean;
+  reminder_time: string;
+  include_workout: boolean;
+  include_strength: boolean;
+  include_habits: boolean;
+  last_sent_date: string | null;
+}
+
+export interface NotificationSettingsPayload {
+  prefs: NotificationPrefs;
+  web_push_ready: boolean;
+  vapid_public_key: string | null;
+  subscriptions_count: number;
+  agenda: TodayAgenda;
+}
+
+export interface ShoeItem {
+  id: number;
+  name: string;
+  brand: string;
+  max_km: number;
+  initial_km: number;
+  logged_km: number;
+  total_km: number;
+  remaining_km: number;
+  pct_used: number;
+  run_count: number;
+  is_default: boolean;
+  retired: boolean;
+  status: "healthy" | "warning" | "replace";
+  created_at?: string;
+}
+
+export interface ActivitySplit {
+  km: number;
+  distance_km: number;
+  moving_time_s: number;
+  pace_sec_km: number;
+  pace_min_km: number;
+  pace_fmt: string;
+  elevation_diff_m: number;
+  avg_hr: number | null;
+}
+
+export interface ActivityDetail {
+  strava_id: number;
+  name: string;
+  run_date: string;
+  start_date_local: string;
+  run_type: string;
+  sport_type: string;
+  distance_km: number;
+  moving_time_s: number;
+  elapsed_time_s: number;
+  duration_fmt: string;
+  pace_fmt: string;
+  pace_min_km: number;
+  elevation_m: number;
+  avg_hr: number | null;
+  max_hr: number | null;
+  avg_cadence: number | null;
+  shoe_id: number | null;
+  shoe: { id: number; name: string; brand: string } | null;
+  splits: ActivitySplit[];
+  journal: {
+    id: number;
+    run_date: string;
+    rpe: number;
+    feeling: string;
+    sleep_hours: number | null;
+    sleep_quality: number | null;
+    time_of_day: string | null;
+    route_name: string | null;
+    notes: string;
+  } | null;
+}
+
+export interface ProactiveCheckin {
+  active: boolean;
+  severity: "info" | "warning" | "positive";
+  signal_type: string;
+  title: string;
+  message: string;
+  action_label: string | null;
+  action_type: "coach_prompt" | "open_shoes" | null;
+  coach_prompt: string | null;
+}
+
+export interface RaceChecklistItem {
+  key: string;
+  title: string;
+  detail: string;
+  completed: boolean;
+}
+
+export interface RaceCountdownData {
+  has_race: boolean;
+  race_key?: string;
+  target_distance_km?: number;
+  target_date?: string | null;
+  days_remaining?: number | null;
+  target_time_s?: number | null;
+  target_time_fmt?: string | null;
+  event_description?: string | null;
+  route_name?: string | null;
+  phase?: string;
+  is_taper_window?: boolean;
+  completed_count?: number;
+  total_count?: number;
+  checklist?: RaceChecklistItem[];
 }

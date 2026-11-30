@@ -161,12 +161,15 @@ def _migrate_v1_sqlite_if_needed(db: DBWrapper) -> None:
                 workout_type_raw INTEGER,
                 map_summary_polyline TEXT,
                 splits_json TEXT,
+                shoe_id INTEGER,
                 is_sample INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL,
                 UNIQUE(user_id, strava_id)
             )
             """
         )
+
+        # Safe column migration for shoe_id on existing activities tables
         for a in old_real:
             db.execute(
                 """
@@ -273,12 +276,21 @@ def init_db() -> None:
                 workout_type_raw INTEGER,
                 map_summary_polyline TEXT,
                 splits_json TEXT,
+                shoe_id INTEGER,
                 is_sample INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL,
                 UNIQUE(user_id, strava_id)
             )
             """
         )
+
+        # Safe column migration for shoe_id on existing activities tables
+        if not IS_POSTGRES:
+            act_cols = _sqlite_columns(db, "activities")
+            if "shoe_id" not in act_cols:
+                db.execute("ALTER TABLE activities ADD COLUMN shoe_id INTEGER")
+        else:
+            db.execute("ALTER TABLE activities ADD COLUMN IF NOT EXISTS shoe_id INTEGER")
 
         db.execute(
             """
@@ -371,6 +383,74 @@ def init_db() -> None:
                 content TEXT NOT NULL,
                 plan_applied INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notification_prefs (
+                user_id INTEGER PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                reminder_time TEXT NOT NULL DEFAULT '07:00',
+                include_workout INTEGER NOT NULL DEFAULT 1,
+                include_strength INTEGER NOT NULL DEFAULT 1,
+                include_habits INTEGER NOT NULL DEFAULT 1,
+                last_sent_date TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+
+        db.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                id {id_col},
+                user_id INTEGER NOT NULL,
+                endpoint TEXT UNIQUE NOT NULL,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                user_agent TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        db.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS shoes (
+                id {id_col},
+                user_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                brand TEXT DEFAULT '',
+                max_km REAL NOT NULL DEFAULT 700.0,
+                initial_km REAL NOT NULL DEFAULT 0.0,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                retired INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        db.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS race_checklist (
+                id {id_col},
+                user_id INTEGER NOT NULL,
+                race_key TEXT NOT NULL,
+                item_key TEXT NOT NULL,
+                completed INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, race_key, item_key)
             )
             """
         )

@@ -19,6 +19,15 @@ document.addEventListener(
   { passive: false }
 );
 
+// Register Service Worker for Push Notifications
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // ignore if service worker registration is unavailable
+    });
+  });
+}
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ThemeProvider>

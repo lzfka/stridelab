@@ -1,5 +1,20 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Check, Mountain, RefreshCw, RotateCcw, Send, ShieldAlert, Upload, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Coffee,
+  Dumbbell,
+  Loader2,
+  Mountain,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  Upload,
+  X,
+} from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -11,18 +26,89 @@ import {
 } from "recharts";
 import { api } from "../api";
 import { useTheme } from "../ThemeContext";
-import type { CoachPayload, RouteAnalysis, TrainingPlanData } from "../types";
+import type {
+  CoachPayload,
+  RouteAnalysis,
+  StrengthSession,
+  TrainingPlanData,
+  TrainingSession,
+} from "../types";
 import { GlassCard, RunTypeTag } from "./GlassCard";
 
 interface TrainingPlanTabProps {
   plan: TrainingPlanData | null;
   coach: CoachPayload | null;
   loading: boolean;
+  pendingCoachPrompt?: string | null;
+  onPendingPromptConsumed?: () => void;
   onPlanUpdated: (plan: TrainingPlanData) => void;
   onCoachUpdated: (payload: CoachPayload) => void;
 }
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const FULL_WEEKDAYS = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+];
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+const RUN_TYPE_COLORS: Record<string, { bg: string; fg: string; short: string }> = {
+  easy: { bg: "var(--accent-soft)", fg: "var(--accent)", short: "Easy" },
+  long_run: { bg: "var(--accent-soft)", fg: "var(--accent)", short: "Long" },
+  tempo: { bg: "var(--warning-soft)", fg: "var(--warning)", short: "Tempo" },
+  intervals: { bg: "var(--danger-soft)", fg: "var(--danger)", short: "Int" },
+  race: { bg: "var(--positive-soft)", fg: "var(--positive)", short: "Race" },
+};
+
+function renderFormattedText(content: string): React.ReactNode {
+  const parts = content.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={idx} className="italic">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+interface CalendarDayItem {
+  idx: number;
+  day: string;
+  fullDay: string;
+  dateStr: string;
+  dayNum: number;
+  monthShort: string;
+  run: TrainingSession | null;
+  strength: StrengthSession | null;
+}
 
 const QUICK_PROMPTS = [
   "Build a 4-day base & speed plan",
@@ -35,6 +121,8 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
   plan,
   coach,
   loading,
+  pendingCoachPrompt,
+  onPendingPromptConsumed,
   onPlanUpdated,
   onCoachUpdated,
 }) => {
@@ -45,6 +133,7 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
   const subTimerRef = useRef<number | null>(null);
 
   const [chatInput, setChatInput] = useState("");
+  const [pendingUserMsg, setPendingUserMsg] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -68,6 +157,7 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
     "no_equipment"
   );
   const [selectedWeekIdx, setSelectedWeekIdx] = useState<number>(0);
+  const [selectedDayIdx, setSelectedDayIdx] = useState<number>(0);
   const [generating, setGenerating] = useState(false);
 
   const switchSubTab = (next: "coach" | "schedule") => {
@@ -98,7 +188,7 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [coach?.messages.length]);
+  }, [coach?.messages.length, pendingUserMsg, sending]);
 
   useEffect(() => {
     if (!gpxError) return;
@@ -111,6 +201,7 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
     if (!msg || sending) return;
     setChatError(null);
     setSending(true);
+    setPendingUserMsg(msg);
     if (!textOverride) setChatInput("");
     try {
       const res = await api.coachSend(msg);
@@ -120,11 +211,22 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
         setSelectedWeekIdx(0);
       }
     } catch (err) {
+      if (!textOverride) setChatInput(msg);
       setChatError(err instanceof Error ? err.message : "Could not reach coach");
     } finally {
+      setPendingUserMsg(null);
       setSending(false);
     }
   };
+
+  useEffect(() => {
+    if (!pendingCoachPrompt || sending) return;
+    setSubTab("coach");
+    setDisplayedSub("coach");
+    onPendingPromptConsumed?.();
+    sendMessage(pendingCoachPrompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCoachPrompt]);
 
   const handleClearChat = async () => {
     const res = await api.coachClear();
@@ -177,11 +279,46 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
     }
   };
 
+  const activeWeek = plan?.weeks[selectedWeekIdx] || plan?.weeks[0] || null;
+
+  const calendarDays = useMemo<CalendarDayItem[]>(() => {
+    if (!activeWeek) return [];
+    const [y, m, d] = activeWeek.start_date.split("-").map(Number);
+    return WEEKDAYS.map((day, idx) => {
+      const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + idx));
+      const dateStr = dt.toISOString().slice(0, 10);
+      const run = activeWeek.sessions.find((s) => s.day === day) || null;
+      const strength = activeWeek.strength_sessions.find((st) => st.day === day) || null;
+      return {
+        idx,
+        day,
+        fullDay: FULL_WEEKDAYS[idx],
+        dateStr,
+        dayNum: dt.getUTCDate(),
+        monthShort: SHORT_MONTHS[dt.getUTCMonth()],
+        run,
+        strength,
+      };
+    });
+  }, [activeWeek]);
+
+  useEffect(() => {
+    if (calendarDays.length === 0) return;
+    const todayIso = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const todayMatch = calendarDays.find((c) => c.dateStr === todayIso);
+    if (todayMatch) {
+      setSelectedDayIdx(todayMatch.idx);
+      return;
+    }
+    const firstActive = calendarDays.find((c) => c.run || c.strength);
+    setSelectedDayIdx(firstActive ? firstActive.idx : 0);
+  }, [activeWeek?.week_number, activeWeek?.start_date, calendarDays]);
+
+  const selectedDay = calendarDays[selectedDayIdx] || calendarDays[0] || null;
+
   if (loading && !plan) {
     return <div className="glass-surface h-72 animate-pulse rounded-[24px]" />;
   }
-
-  const activeWeek = plan?.weeks[selectedWeekIdx] || plan?.weeks[0];
 
   return (
     <div className="space-y-6">
@@ -255,7 +392,7 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
               </div>
 
               <div className="flex-1 space-y-3 overflow-y-auto py-4 pr-1">
-                {(!coach || coach.messages.length === 0) && (
+                {(!coach || coach.messages.length === 0) && !pendingUserMsg && (
                   <div className="py-8 text-center">
                     <p className="text-sm font-medium text-[var(--text-primary)]">
                       Tell me what you&apos;re training for.
@@ -269,8 +406,10 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
                       {QUICK_PROMPTS.map((q) => (
                         <button
                           key={q}
+                          type="button"
+                          disabled={sending}
                           onClick={() => sendMessage(q)}
-                          className="btn-subtle rounded-full px-3.5 py-2 text-xs text-[var(--text-primary)]"
+                          className="btn-subtle rounded-full px-3.5 py-2 text-xs text-[var(--text-primary)] disabled:opacity-50"
                         >
                           {q}
                         </button>
@@ -296,9 +435,10 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
                             }
                       }
                     >
-                      {m.content}
+                      {m.role === "assistant" ? renderFormattedText(m.content) : m.content}
                       {m.plan_applied && (
                         <button
+                          type="button"
                           onClick={() => switchSubTab("schedule")}
                           className="mt-2.5 flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
                           style={{
@@ -314,10 +454,22 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
                   </div>
                 ))}
 
+                {pendingUserMsg && (
+                  <div className="flex justify-end">
+                    <div
+                      className="max-w-[85%] rounded-[20px] px-4 py-3 text-xs leading-relaxed whitespace-pre-wrap opacity-90"
+                      style={{ backgroundColor: "var(--accent)", color: "var(--accent-contrast)" }}
+                    >
+                      {pendingUserMsg}
+                    </div>
+                  </div>
+                )}
+
                 {sending && (
                   <div className="flex justify-start">
-                    <div className="rounded-[20px] border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)]">
-                      Coach is thinking...
+                    <div className="inline-flex items-center gap-2 rounded-[20px] border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-4 py-3 text-xs text-[var(--text-secondary)]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
+                      <span>Coach is thinking...</span>
                     </div>
                   </div>
                 )}
@@ -740,109 +892,357 @@ export const TrainingPlanTab: React.FC<TrainingPlanTabProps> = ({
             </div>
 
             {activeWeek && (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-                <GlassCard className="lg:col-span-2">
-                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                    <div>
+              <GlassCard className="space-y-5">
+                {/* Week Header + Prev/Next Week Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
                       <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                         Week {activeWeek.week_number} · {activeWeek.phase}
                       </h3>
-                      <p className="text-xs text-[var(--text-secondary)] tabular-nums">
-                        {activeWeek.start_date} – {activeWeek.end_date} ·{" "}
-                        <strong className="text-[var(--accent)]">
-                          {activeWeek.total_distance_km} km
-                        </strong>
-                      </p>
+                      {activeWeek.is_recovery_week && (
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                          style={{
+                            backgroundColor: "var(--positive-soft)",
+                            color: "var(--positive)",
+                          }}
+                        >
+                          Recovery
+                        </span>
+                      )}
                     </div>
+                    <p className="mt-0.5 text-xs text-[var(--text-secondary)] tabular-nums">
+                      {activeWeek.start_date} – {activeWeek.end_date} ·{" "}
+                      <strong className="text-[var(--accent)]">
+                        {activeWeek.total_distance_km} km
+                      </strong>{" "}
+                      · {activeWeek.sessions.length} runs · {activeWeek.strength_sessions.length}{" "}
+                      strength
+                    </p>
                   </div>
 
-                  <div className="divide-y divide-[var(--hairline)]">
-                    {activeWeek.sessions.map((s) => (
-                      <div key={`${s.day}-${s.date}`} className="py-4 first:pt-0 last:pb-0">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <span className="flex h-9 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] text-xs font-semibold text-[var(--text-primary)]">
-                              {s.day}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWeekIdx((i) => Math.max(0, i - 1))}
+                      disabled={selectedWeekIdx === 0}
+                      aria-label="Previous week"
+                      className="glass-circle-btn flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span className="px-2 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                      {activeWeek.week_number} / {plan.weeks.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedWeekIdx((i) => Math.min(plan.weeks.length - 1, i + 1))
+                      }
+                      disabled={selectedWeekIdx >= plan.weeks.length - 1}
+                      aria-label="Next week"
+                      className="glass-circle-btn flex h-8 w-8 items-center justify-center rounded-full disabled:opacity-35"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* 7-Day Week Calendar Grid (Mon–Sun) */}
+                <div>
+                  <div className="grid grid-cols-7 gap-1.5 sm:gap-2.5">
+                    {calendarDays.map((item) => {
+                      const isSelected = selectedDay?.idx === item.idx;
+                      const runColor = item.run
+                        ? RUN_TYPE_COLORS[item.run.run_type] || RUN_TYPE_COLORS.easy
+                        : null;
+                      return (
+                        <button
+                          key={item.dateStr}
+                          type="button"
+                          onClick={() => setSelectedDayIdx(item.idx)}
+                          aria-pressed={isSelected}
+                          className={`group flex min-h-[86px] flex-col justify-between rounded-2xl border p-2 text-left transition-all duration-150 sm:min-h-[126px] sm:p-3 ${
+                            isSelected
+                              ? "glass-pill-active border-[var(--accent)] ring-1 ring-[var(--accent)]"
+                              : "border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] hover:border-[var(--glass-border-hover)]"
+                          }`}
+                        >
+                          {/* Day Name & Date Number */}
+                          <div className="flex flex-col items-center sm:flex-row sm:items-baseline sm:justify-between">
+                            <span
+                              className={`text-[10px] font-semibold uppercase tracking-wider ${
+                                isSelected
+                                  ? "text-[var(--accent)]"
+                                  : "text-[var(--text-tertiary)]"
+                              }`}
+                            >
+                              {item.day}
                             </span>
+                            <span className="text-xs font-semibold text-[var(--text-primary)] tabular-nums sm:text-sm">
+                              {item.dayNum}
+                            </span>
+                          </div>
+
+                          {/* Workout Indicators (Compact on Mobile, Rich on Desktop) */}
+                          <div className="mt-1.5 flex flex-col items-center gap-1 sm:items-stretch sm:gap-1.5">
+                            {item.run && runColor && (
+                              <div
+                                className="flex w-full flex-col items-center rounded-xl px-1 py-1 sm:items-start sm:px-2 sm:py-1.5"
+                                style={{
+                                  backgroundColor: runColor.bg,
+                                  color: runColor.fg,
+                                }}
+                              >
+                                <div className="flex items-center gap-1 text-[10px] font-semibold tabular-nums">
+                                  <Activity className="hidden h-3 w-3 shrink-0 sm:inline" />
+                                  <span>{item.run.distance_km}k</span>
+                                  <span className="hidden md:inline">· {runColor.short}</span>
+                                </div>
+                                <p className="mt-0.5 hidden w-full truncate text-[10px] font-medium opacity-85 sm:block">
+                                  {item.run.title}
+                                </p>
+                              </div>
+                            )}
+
+                            {item.strength && (
+                              <div
+                                className="flex w-full items-center justify-center gap-1 rounded-xl px-1 py-1 text-[10px] font-semibold sm:justify-start sm:px-2"
+                                style={{
+                                  backgroundColor: "var(--positive-soft)",
+                                  color: "var(--positive)",
+                                }}
+                              >
+                                <Dumbbell className="h-3 w-3 shrink-0" />
+                                <span className="hidden truncate sm:inline">Strength</span>
+                              </div>
+                            )}
+
+                            {!item.run && !item.strength && (
+                              <span className="py-1 text-center text-[10px] text-[var(--text-tertiary)] sm:text-left">
+                                Rest
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Compact Legend & Tap Hint */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: "var(--accent)" }}
+                        />
+                        Run
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: "var(--positive)" }}
+                        />
+                        Strength
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: "var(--glass-border-hover)" }}
+                        />
+                        Rest
+                      </span>
+                    </div>
+                    <span>Tap any day to view workout details</span>
+                  </div>
+                </div>
+
+                {/* Selected Day Workout Detail Panel */}
+                {selectedDay && (
+                  <div
+                    key={`${activeWeek.week_number}-${selectedDay.dateStr}`}
+                    className="animate-view-enter rounded-[22px] border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] p-4 sm:p-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] pb-3.5">
+                      <div>
+                        <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--text-tertiary)]">
+                          Workout Details
+                        </p>
+                        <h4 className="mt-0.5 text-base font-semibold text-[var(--text-primary)]">
+                          {selectedDay.fullDay}, {selectedDay.dayNum} {selectedDay.monthShort}
+                        </h4>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDayIdx((d) => (d + 6) % 7)}
+                          aria-label="Previous day"
+                          className="glass-circle-btn flex h-8 w-8 items-center justify-center rounded-full"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDayIdx((d) => (d + 1) % 7)}
+                          aria-label="Next day"
+                          className="glass-circle-btn flex h-8 w-8 items-center justify-center rounded-full"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 space-y-4">
+                      {/* Running Workout Details */}
+                      {selectedDay.run && (
+                        <div className="rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                                  {s.title}
-                                </p>
-                                <RunTypeTag type={s.run_type} />
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: "var(--accent-soft)",
+                                    color: "var(--accent)",
+                                  }}
+                                >
+                                  <Activity className="h-3 w-3" />
+                                  Running Session
+                                </span>
+                                <RunTypeTag type={selectedDay.run.run_type} />
                               </div>
-                              <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                                {s.description}
-                              </p>
+                              <h5 className="mt-2 text-sm font-semibold text-[var(--text-primary)] sm:text-base">
+                                {selectedDay.run.title}
+                              </h5>
+                            </div>
+
+                            <div className="flex items-center gap-3 text-right tabular-nums">
+                              <div className="rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-3 py-1.5">
+                                <span className="block text-[10px] text-[var(--text-tertiary)]">
+                                  Distance
+                                </span>
+                                <span className="text-sm font-semibold text-[var(--text-primary)]">
+                                  {selectedDay.run.distance_km} km
+                                </span>
+                              </div>
+                              <div className="rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-3 py-1.5">
+                                <span className="block text-[10px] text-[var(--text-tertiary)]">
+                                  Target Pace
+                                </span>
+                                <span className="text-sm font-semibold text-[var(--accent)]">
+                                  {selectedDay.run.target_pace}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                          <div className="shrink-0 text-right tabular-nums">
-                            <p className="text-sm font-semibold text-[var(--text-primary)]">
-                              {s.distance_km} km
-                            </p>
-                            <p className="text-[11px] text-[var(--accent)]">{s.target_pace}</p>
+
+                          <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                            {selectedDay.run.description}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Strength Training Workout Details */}
+                      {selectedDay.strength && (
+                        <div className="rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
+                                  style={{
+                                    backgroundColor: "var(--positive-soft)",
+                                    color: "var(--positive)",
+                                  }}
+                                >
+                                  <Dumbbell className="h-3 w-3" />
+                                  Strength Training
+                                </span>
+                                {selectedDay.strength.optional && (
+                                  <span className="rounded-full border border-[var(--glass-border)] px-2 py-0.5 text-[10px] text-[var(--text-tertiary)]">
+                                    Optional
+                                  </span>
+                                )}
+                              </div>
+                              <h5 className="mt-2 text-sm font-semibold text-[var(--text-primary)] sm:text-base">
+                                {selectedDay.strength.title}
+                              </h5>
+                              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                                Focus: {selectedDay.strength.focus}
+                              </p>
+                            </div>
+
+                            {/* Equipment Switcher */}
+                            <div
+                              className="grid grid-cols-3 rounded-full p-0.5 text-[11px]"
+                              style={{
+                                backgroundColor: "var(--glass-bg-subtle)",
+                                border: "1px solid var(--glass-border)",
+                              }}
+                            >
+                              {[
+                                { key: "no_equipment", label: "No Gear" },
+                                { key: "dumbbells", label: "Dumbbells" },
+                                { key: "full_gym", label: "Gym" },
+                              ].map((g) => (
+                                <button
+                                  key={g.key}
+                                  type="button"
+                                  onClick={() => setStrengthGear(g.key as typeof strengthGear)}
+                                  className={`rounded-full px-2.5 py-1 font-medium transition ${
+                                    strengthGear === g.key
+                                      ? "glass-pill-active text-[var(--text-primary)]"
+                                      : "text-[var(--text-secondary)]"
+                                  }`}
+                                >
+                                  {g.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {selectedDay.strength[strengthGear]
+                              .split(/,\s*/)
+                              .filter(Boolean)
+                              .map((exercise, i) => (
+                                <div
+                                  key={i}
+                                  className="flex items-start gap-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                                >
+                                  <span
+                                    className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                                    style={{ backgroundColor: "var(--positive)" }}
+                                  />
+                                  <span>{exercise}</span>
+                                </div>
+                              ))}
                           </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                </GlassCard>
+                      )}
 
-                <GlassCard>
-                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                    Flexible Strength
-                  </h3>
-                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-                    Adapt to whatever equipment is available
-                  </p>
-
-                  <div
-                    className="my-3.5 grid grid-cols-3 rounded-full p-0.5 text-[11px]"
-                    style={{
-                      backgroundColor: "var(--glass-bg-subtle)",
-                      border: "1px solid var(--glass-border)",
-                    }}
-                  >
-                    {[
-                      { key: "no_equipment", label: "No Gear" },
-                      { key: "dumbbells", label: "Dumbbells" },
-                      { key: "full_gym", label: "Gym" },
-                    ].map((g) => (
-                      <button
-                        key={g.key}
-                        onClick={() => setStrengthGear(g.key as typeof strengthGear)}
-                        className={`rounded-full py-1.5 font-medium transition ${
-                          strengthGear === g.key
-                            ? "glass-pill-active text-[var(--text-primary)]"
-                            : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {g.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="space-y-3">
-                    {activeWeek.strength_sessions.map((st, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] p-3.5"
-                      >
-                        <div className="flex justify-between text-[11px]">
-                          <span className="font-semibold text-[var(--accent)]">{st.day}</span>
-                          <span className="text-[var(--text-tertiary)]">Optional</span>
+                      {/* Rest Day State */}
+                      {!selectedDay.run && !selectedDay.strength && (
+                        <div className="flex flex-col items-center justify-center rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-4 py-6 text-center">
+                          <span className="glass-circle-btn flex h-10 w-10 items-center justify-center rounded-full">
+                            <Coffee className="h-4 w-4 text-[var(--text-secondary)]" />
+                          </span>
+                          <p className="mt-2.5 text-sm font-semibold text-[var(--text-primary)]">
+                            Rest &amp; Recovery Day
+                          </p>
+                          <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+                            Let your muscles adapt and rebuild. Optional 15–20 min easy walk, gentle
+                            mobility stretching, hydration, and 7+ hours of sleep.
+                          </p>
                         </div>
-                        <p className="mt-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                          {st.title}
-                        </p>
-                        <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-                          {st[strengthGear]}
-                        </p>
-                      </div>
-                    ))}
+                      )}
+                    </div>
                   </div>
-                </GlassCard>
-              </div>
+                )}
+              </GlassCard>
             )}
 
             <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)]">

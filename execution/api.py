@@ -1,26 +1,42 @@
 """
-StrideLab Personal FastAPI Backend
-==================================
-Single-user personal running analytics, Strava/watch sync, habit tracker,
-efficiency analysis, race predictions, AI running coach, training plan,
-and reflection journal.
+StrideLab v2 Multi-User FastAPI Backend
+=======================================
+Every user has their own isolated account, Strava connection, dashboard,
+habit tracker, efficiency analysis, race predictions, AI running coach,
+training plan, and reflection journal.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import urllib.parse
 from typing import Any
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from execution.coach import clear_coach_history, get_coach_history, send_coach_message
-from execution.config import FRONTEND_URL, verify_oauth_state
+from execution.auth import (
+    get_or_create_demo_session,
+    get_user_by_id,
+    login_user,
+    register_user,
+    update_user_profile,
+)
+from execution.coach import (
+    clear_coach_history,
+    get_coach_history,
+    get_proactive_checkin,
+    send_coach_message,
+)
+from execution.config import FRONTEND_URL, verify_oauth_state, verify_user_token
 from execution.dashboard_metrics import (
+    create_manual_activity,
     delete_activity,
     delete_all_activities,
+    get_activity_detail,
     get_dashboard_data,
 )
 from execution.db import init_db
@@ -38,9 +54,25 @@ from execution.journal import (
     delete_journal_entry,
     list_journal_entries,
 )
-from execution.profile import get_or_create_owner, update_owner_profile
+from execution.notifications import (
+    build_today_agenda,
+    delete_push_subscription,
+    dispatch_due_daily_reminders,
+    get_notification_settings_payload,
+    save_push_subscription,
+    send_agenda_push_to_user,
+    update_notification_prefs,
+)
+from execution.race_checklist import get_race_countdown, toggle_checklist_item
 from execution.race_predictor import generate_pacing_strategy, get_race_predictions
 from execution.route_analyzer import analyze_event_gpx
+from execution.shoes import (
+    assign_activity_shoe,
+    create_shoe,
+    delete_shoe,
+    list_shoes,
+    update_shoe,
+)
 from execution.strava_sync import (
     build_strava_auth_url,
     exchange_code_for_tokens,
@@ -52,8 +84,8 @@ from execution.strava_sync import (
 from execution.training_plan import generate_training_plan, get_latest_training_plan
 
 app = FastAPI(
-    title="StrideLab — Personal Running Analytics & AI Coach API",
-    version="3.0.0",
+    title="StrideLab — Multi-User Running Analytics & AI Coach API",
+    version="2.0.0",
 )
 
 app.add_middleware(
@@ -65,23 +97,93 @@ app.add_middleware(
 )
 
 
+_reminder_task: asyncio.Task[Any] | None = None
+
+
+async def _reminder_scheduler_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(dispatch_due_daily_reminders)
+        except Exception:
+            pass
+        await asyncio.sleep(60)
+
+
 @app.on_event("startup")
-def on_startup() -> None:
+async def on_startup() -> None:
+    global _reminder_task
     init_db()
-    get_or_create_owner()
+    if _reminder_task is None or _reminder_task.done():
+        _reminder_task = asyncio.create_task(_reminder_scheduler_loop())
 
 
-def get_current_user() -> dict[str, Any]:
-    return get_or_create_owner()
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    global _reminder_task
+    if _reminder_task and not _reminder_task.done():
+        _reminder_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _reminder_task
+
+
+def _extract_bearer(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    if authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return None
+
+
+def get_current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    token = _extract_bearer(authorization)
+    payload = verify_user_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Please sign in to access your running dashboard.")
+    user = get_user_by_id(int(payload["uid"]))
+    if not user:
+        raise HTTPException(status_code=401, detail="Account session expired. Please sign in again.")
+    return user
 
 
 # ---------------------------------------------------------------------------
-# Health & Owner Profile
+# Health & Multi-User Auth
 # ---------------------------------------------------------------------------
+
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "version": "3.0.0"}
+    return {"status": "ok", "version": "2.0.0"}
+
+
+@app.post("/api/auth/register")
+def api_register(body: RegisterRequest) -> dict[str, Any]:
+    try:
+        return register_user(body.name, body.email, body.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/auth/login")
+def api_login(body: LoginRequest) -> dict[str, Any]:
+    try:
+        return login_user(body.email, body.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+
+
+@app.post("/api/auth/demo")
+def api_demo() -> dict[str, Any]:
+    return get_or_create_demo_session()
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -92,18 +194,22 @@ class ProfileUpdateRequest(BaseModel):
     weekly_goal_km: float | None = Field(default=None, ge=5.0, le=250.0)
 
 
-@app.get("/api/profile")
-def api_profile(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+@app.get("/api/auth/me")
+def api_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return {
         "user": user,
         "strava": get_strava_status(user["id"]),
     }
 
 
-@app.put("/api/profile")
-def api_update_profile(body: ProfileUpdateRequest) -> dict[str, Any]:
+@app.put("/api/auth/profile")
+def api_update_profile(
+    body: ProfileUpdateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
     try:
-        updated = update_owner_profile(
+        updated = update_user_profile(
+            user_id=user["id"],
             name=body.name,
             bio=body.bio,
             avatar_url=body.avatar_url,
@@ -209,7 +315,7 @@ async def api_import_files(
 
 @app.get("/api/dashboard")
 def api_dashboard(
-    range_key: str = Query(default="all"),
+    range_key: str = Query(default="30d"),
     run_type: str = Query(default="all"),
     start_date: str | None = Query(default=None),
     end_date: str | None = Query(default=None),
@@ -222,6 +328,76 @@ def api_dashboard(
         start_date=start_date,
         end_date=end_date,
     )
+
+
+class ManualActivityRequest(BaseModel):
+    name: str = Field(default="Manual Run")
+    run_date: str
+    distance_km: float = Field(gt=0.1, le=250.0)
+    moving_time_s: int = Field(ge=30, le=86400)
+    run_type: str = Field(default="easy")
+    elevation_m: float = Field(default=0.0, ge=0.0, le=10000.0)
+    avg_hr: float | None = Field(default=None, ge=40.0, le=240.0)
+    max_hr: float | None = Field(default=None, ge=40.0, le=250.0)
+    shoe_id: int | None = Field(default=None)
+    use_default_shoe: bool = Field(default=True)
+
+
+class AssignShoeRequest(BaseModel):
+    shoe_id: int | None = None
+
+
+@app.post("/api/activities/manual")
+def api_create_manual_activity(
+    body: ManualActivityRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        activity = create_manual_activity(
+            user_id=user["id"],
+            name=body.name,
+            run_date=body.run_date,
+            distance_km=body.distance_km,
+            moving_time_s=body.moving_time_s,
+            run_type=body.run_type,
+            elevation_m=body.elevation_m,
+            avg_hr=body.avg_hr,
+            max_hr=body.max_hr,
+            shoe_id=body.shoe_id,
+            use_default_shoe=body.use_default_shoe,
+        )
+        return {"ok": True, "activity": activity}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/activities/{strava_id}")
+def api_get_activity_detail(
+    strava_id: int,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    detail = get_activity_detail(user["id"], strava_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Activity not found.")
+    return detail
+
+
+@app.put("/api/activities/{strava_id}/shoe")
+def api_assign_activity_shoe(
+    strava_id: int,
+    body: AssignShoeRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        if not assign_activity_shoe(user["id"], strava_id, body.shoe_id):
+            raise HTTPException(status_code=404, detail="Activity not found.")
+        return {
+            "ok": True,
+            "activity": get_activity_detail(user["id"], strava_id),
+            "shoes": list_shoes(user["id"]),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.delete("/api/activities/{strava_id}")
@@ -457,3 +633,199 @@ def api_coach_message(
 @app.delete("/api/coach/history")
 def api_coach_clear(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return clear_coach_history(user["id"])
+
+
+# ---------------------------------------------------------------------------
+# Module 8: Today's Agenda & Push Notifications
+# ---------------------------------------------------------------------------
+
+class NotificationPrefsRequest(BaseModel):
+    enabled: bool | None = None
+    reminder_time: str | None = None
+    include_workout: bool | None = None
+    include_strength: bool | None = None
+    include_habits: bool | None = None
+
+
+class PushSubscriptionKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str
+    keys: PushSubscriptionKeys
+    user_agent: str | None = ""
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str | None = None
+
+
+@app.get("/api/notifications/agenda")
+def api_notifications_agenda(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return build_today_agenda(user["id"])
+
+
+@app.get("/api/notifications/settings")
+def api_notifications_settings(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return get_notification_settings_payload(user["id"])
+
+
+@app.put("/api/notifications/settings")
+def api_notifications_update_settings(
+    body: NotificationPrefsRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        update_notification_prefs(
+            user_id=user["id"],
+            enabled=body.enabled,
+            reminder_time=body.reminder_time,
+            include_workout=body.include_workout,
+            include_strength=body.include_strength,
+            include_habits=body.include_habits,
+        )
+        return get_notification_settings_payload(user["id"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/notifications/subscribe")
+def api_notifications_subscribe(
+    body: PushSubscribeRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        count = save_push_subscription(
+            user_id=user["id"],
+            endpoint=body.endpoint,
+            p256dh=body.keys.p256dh,
+            auth=body.keys.auth,
+            user_agent=body.user_agent or "",
+        )
+        return {"ok": True, "subscriptions_count": count}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/notifications/subscribe")
+def api_notifications_unsubscribe(
+    body: PushUnsubscribeRequest | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    count = delete_push_subscription(
+        user_id=user["id"],
+        endpoint=body.endpoint if body else None,
+    )
+    return {"ok": True, "subscriptions_count": count}
+
+
+@app.post("/api/notifications/test")
+def api_notifications_test(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return send_agenda_push_to_user(user["id"], mark_sent_today=False)
+
+
+# ---------------------------------------------------------------------------
+# Module 9: Running Shoe Mileage Tracker
+# ---------------------------------------------------------------------------
+
+class ShoeCreateRequest(BaseModel):
+    name: str
+    brand: str = ""
+    max_km: float = Field(default=700.0, ge=100.0, le=2000.0)
+    initial_km: float = Field(default=0.0, ge=0.0, le=2000.0)
+    is_default: bool = False
+
+
+class ShoeUpdateRequest(BaseModel):
+    name: str | None = None
+    brand: str | None = None
+    max_km: float | None = Field(default=None, ge=100.0, le=2000.0)
+    initial_km: float | None = Field(default=None, ge=0.0, le=2000.0)
+    is_default: bool | None = None
+    retired: bool | None = None
+
+
+@app.get("/api/shoes")
+def api_shoes_list(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"shoes": list_shoes(user["id"])}
+
+
+@app.post("/api/shoes")
+def api_shoes_create(
+    body: ShoeCreateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        shoes = create_shoe(
+            user_id=user["id"],
+            name=body.name,
+            brand=body.brand,
+            max_km=body.max_km,
+            initial_km=body.initial_km,
+            is_default=body.is_default,
+        )
+        return {"shoes": shoes}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/shoes/{shoe_id}")
+def api_shoes_update(
+    shoe_id: int,
+    body: ShoeUpdateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        shoes = update_shoe(
+            user_id=user["id"],
+            shoe_id=shoe_id,
+            name=body.name,
+            brand=body.brand,
+            max_km=body.max_km,
+            initial_km=body.initial_km,
+            is_default=body.is_default,
+            retired=body.retired,
+        )
+        return {"shoes": shoes}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/shoes/{shoe_id}")
+def api_shoes_delete(
+    shoe_id: int,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return {"shoes": delete_shoe(user["id"], shoe_id)}
+
+
+# ---------------------------------------------------------------------------
+# Module 10: Proactive Coach Check-In & Race-Day Countdown Checklist
+# ---------------------------------------------------------------------------
+
+class RaceChecklistToggleRequest(BaseModel):
+    race_key: str
+    item_key: str
+
+
+@app.get("/api/coach/checkin")
+def api_coach_checkin(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return get_proactive_checkin(user["id"])
+
+
+@app.get("/api/race-countdown")
+def api_race_countdown(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return get_race_countdown(user["id"])
+
+
+@app.post("/api/race-countdown/toggle")
+def api_race_countdown_toggle(
+    body: RaceChecklistToggleRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        return toggle_checklist_item(user["id"], body.race_key, body.item_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))

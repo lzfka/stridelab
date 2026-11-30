@@ -2,11 +2,18 @@ import React, { useState } from "react";
 import {
   Activity,
   ArrowUpRight,
-  BookOpen,
   CalendarCheck,
+  Check,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
+  Flag,
+  Plus,
   RefreshCw,
+  Share2,
+  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -25,12 +32,20 @@ import {
 } from "recharts";
 import type { TabId } from "../App";
 import { useTheme } from "../ThemeContext";
-import type { DashboardData, HabitsPayload } from "../types";
+import type {
+  DashboardData,
+  HabitsPayload,
+  PersonalBest,
+  ProactiveCheckin,
+  RaceCountdownData,
+} from "../types";
 import { GlassCard, MetricCell, RunTypeTag } from "./GlassCard";
 
 interface DashboardTabProps {
   data: DashboardData | null;
   habits: HabitsPayload | null;
+  checkin: ProactiveCheckin | null;
+  raceCountdown: RaceCountdownData | null;
   weeklyGoalKm?: number;
   loading: boolean;
   rangeKey: string;
@@ -38,6 +53,12 @@ interface DashboardTabProps {
   onRangeChange: (val: string) => void;
   onRunTypeChange: (val: string) => void;
   onOpenAccount: () => void;
+  onOpenManualRun: () => void;
+  onSelectRun: (stravaId: number) => void;
+  onSharePb: (pb: PersonalBest | null) => void;
+  onShareSummary: () => void;
+  onCheckinAction: (checkin: ProactiveCheckin) => void;
+  onToggleRaceChecklist: (raceKey: string, itemKey: string) => Promise<void>;
   onNavigate: (tab: TabId) => void;
   onDeleteActivity: (stravaId: number, name: string) => Promise<void>;
   onClearAllActivities: () => Promise<void>;
@@ -68,7 +89,9 @@ function formatPaceTick(val: number): string {
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   data,
-  habits,
+  habits: _habits,
+  checkin,
+  raceCountdown,
   weeklyGoalKm = 30,
   loading,
   rangeKey,
@@ -76,6 +99,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onRangeChange,
   onRunTypeChange,
   onOpenAccount,
+  onOpenManualRun,
+  onSelectRun,
+  onSharePb,
+  onShareSummary,
+  onCheckinAction,
+  onToggleRaceChecklist,
   onNavigate,
   onDeleteActivity,
   onClearAllActivities,
@@ -87,6 +116,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [clearingAll, setClearingAll] = useState(false);
+  const [checkinDismissed, setCheckinDismissed] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(true);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
 
   const handleConfirmDelete = async (stravaId: number, name: string) => {
     setDeletingId(stravaId);
@@ -123,8 +155,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   if (!data) return null;
   const { summary } = data;
 
-  // Clean Empty State
-  if (summary.total_runs === 0 && rangeKey === "all" && runType === "all") {
+  // Clean Empty State (only when the account has no runs all-time)
+  if ((summary.all_time_runs ?? summary.total_runs) === 0 && runType === "all") {
     return (
       <GlassCard className="mx-auto max-w-lg py-12 text-center">
         <p className="text-xs font-medium uppercase tracking-[0.12em] text-[var(--accent)]">
@@ -137,13 +169,22 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           Upload runs from Zepp, Garmin, COROS, Suunto, or Strava — or connect Strava API in Data
           Sync.
         </p>
-        <button
-          onClick={onOpenAccount}
-          className="btn-accent mt-6 inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm"
-        >
-          <span>Open Data Sync</span>
-          <ArrowUpRight className="h-4 w-4" />
-        </button>
+        <div className="mt-6 flex flex-wrap justify-center gap-2.5">
+          <button
+            onClick={onOpenAccount}
+            className="btn-accent inline-flex items-center gap-2 rounded-full px-6 py-3 text-sm"
+          >
+            <span>Open Data Sync</span>
+            <ArrowUpRight className="h-4 w-4" />
+          </button>
+          <button
+            onClick={onOpenManualRun}
+            className="btn-subtle inline-flex items-center gap-2 rounded-full px-5 py-3 text-sm font-medium"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Log Run Manually</span>
+          </button>
+        </div>
       </GlassCard>
     );
   }
@@ -200,6 +241,190 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         </div>
       </div>
 
+      {/* Proactive AI Coach Check-In Banner */}
+      {checkin?.active && !checkinDismissed && (
+        <div
+          className="glass-surface animate-view-enter flex flex-wrap items-center justify-between gap-3 rounded-[22px] p-4"
+          style={
+            checkin.severity === "warning"
+              ? { borderColor: "var(--warning)" }
+              : { borderColor: "var(--accent)" }
+          }
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <span
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+              style={
+                checkin.severity === "warning"
+                  ? { backgroundColor: "var(--warning-soft)", color: "var(--warning)" }
+                  : { backgroundColor: "var(--accent-soft)", color: "var(--accent)" }
+              }
+            >
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[var(--text-primary)]">{checkin.title}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                {checkin.message}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {checkin.action_label && (
+              <button
+                type="button"
+                onClick={() => onCheckinAction(checkin)}
+                className="btn-accent rounded-full px-4 py-2 text-xs font-semibold"
+              >
+                {checkin.action_label}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setCheckinDismissed(true)}
+              aria-label="Dismiss check-in"
+              className="glass-circle-btn flex h-8 w-8 items-center justify-center rounded-full"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Race-Day Countdown & Taper Checklist Card */}
+      {raceCountdown?.has_race && (
+        <GlassCard className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+              >
+                <Flag className="h-5 w-5" />
+              </span>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    {raceCountdown.route_name || `${raceCountdown.target_distance_km} km Target Race`}
+                  </h3>
+                  <span
+                    className="rounded-full px-2.5 py-0.5 text-[10px] font-semibold"
+                    style={
+                      raceCountdown.is_taper_window
+                        ? { backgroundColor: "var(--positive-soft)", color: "var(--positive)" }
+                        : { backgroundColor: "var(--accent-soft)", color: "var(--accent)" }
+                    }
+                  >
+                    {raceCountdown.phase}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)] tabular-nums">
+                  {raceCountdown.target_date || "Race date TBD"}
+                  {raceCountdown.target_time_fmt ? ` · Goal ${raceCountdown.target_time_fmt}` : ""} ·{" "}
+                  {raceCountdown.completed_count}/{raceCountdown.total_count} checklist ready
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {raceCountdown.days_remaining !== null &&
+                raceCountdown.days_remaining !== undefined && (
+                  <div className="rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] px-3.5 py-1.5 text-center tabular-nums">
+                    <span className="block text-lg font-semibold leading-none text-[var(--accent)]">
+                      {raceCountdown.days_remaining > 0
+                        ? raceCountdown.days_remaining
+                        : raceCountdown.days_remaining === 0
+                        ? "TODAY"
+                        : "DONE"}
+                    </span>
+                    {raceCountdown.days_remaining > 0 && (
+                      <span className="text-[10px] text-[var(--text-tertiary)]">days left</span>
+                    )}
+                  </div>
+                )}
+              <button
+                type="button"
+                onClick={() => onNavigate("predictor")}
+                className="btn-subtle rounded-full px-3 py-1.5 text-[11px] font-medium"
+              >
+                Pacing
+              </button>
+              <button
+                type="button"
+                onClick={() => setChecklistOpen((v) => !v)}
+                aria-label="Toggle Taper Checklist"
+                className="glass-circle-btn flex h-8 w-8 items-center justify-center rounded-full"
+              >
+                {checklistOpen ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {checklistOpen && raceCountdown.checklist && (
+            <div className="mt-4 grid grid-cols-1 gap-2 border-t border-[var(--hairline)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
+              {raceCountdown.checklist.map((item) => {
+                const busy = togglingKey === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (!raceCountdown.race_key) return;
+                      setTogglingKey(item.key);
+                      try {
+                        await onToggleRaceChecklist(raceCountdown.race_key, item.key);
+                      } finally {
+                        setTogglingKey(null);
+                      }
+                    }}
+                    className={`flex items-start gap-2.5 rounded-2xl border p-3 text-left transition ${
+                      item.completed
+                        ? "border-[var(--positive)]/40 bg-[var(--positive-soft)]/50"
+                        : "border-[var(--glass-border)] bg-[var(--glass-bg-subtle)] hover:border-[var(--glass-border-hover)]"
+                    }`}
+                  >
+                    <span
+                      className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                      style={
+                        item.completed
+                          ? {
+                              backgroundColor: "var(--positive)",
+                              borderColor: "var(--positive)",
+                              color: "#fff",
+                            }
+                          : { borderColor: "var(--glass-border-hover)" }
+                      }
+                    >
+                      {item.completed && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                    </span>
+                    <div className="min-w-0">
+                      <p
+                        className={`text-xs font-medium ${
+                          item.completed
+                            ? "text-[var(--text-secondary)] line-through"
+                            : "text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-tertiary)]">
+                        {item.detail}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </GlassCard>
+      )}
+
       {/* PAYNO 3-COLUMN BENTO TOP GRID (matches Payno Web + Mobile Home) */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Column 1: Hero Distance Card + 4 Circular Quick Actions */}
@@ -210,13 +435,24 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <Activity className="h-4 w-4 text-[var(--accent)]" />
                 <span>Total Mileage</span>
               </div>
-              <button
-                onClick={() => onNavigate("efficiency")}
-                title="Inspect Running Economy"
-                className="btn-accent flex h-9 w-9 items-center justify-center rounded-full"
-              >
-                <ArrowUpRight className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onShareSummary}
+                  title="Share Mileage Summary Card"
+                  aria-label="Share Mileage Summary Card"
+                  className="glass-circle-btn flex h-9 w-9 items-center justify-center rounded-full"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => onNavigate("efficiency")}
+                  title="Inspect Running Economy"
+                  className="btn-accent flex h-9 w-9 items-center justify-center rounded-full"
+                >
+                  <ArrowUpRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {/* Payno-style Light/Regular Hero Display Figure */}
@@ -264,8 +500,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 },
                 {
                   label: "Log Run",
-                  icon: <BookOpen className="h-[18px] w-[18px]" />,
-                  action: () => onNavigate("journal"),
+                  icon: <Plus className="h-[18px] w-[18px]" />,
+                  action: onOpenManualRun,
                 },
                 {
                   label: "Habits",
@@ -391,9 +627,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   Personal Bests
                 </p>
               </div>
-              <span className="rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold tracking-wider text-white">
-                UTC+8
-              </span>
+              <button
+                type="button"
+                onClick={() => onSharePb(data.personal_bests[0] || null)}
+                title="Share Personal Best Card"
+                aria-label="Share Personal Best Card"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/30 bg-white/15 text-white transition hover:bg-white/25"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+              </button>
             </div>
 
             {data.personal_bests.length === 0 ? (
@@ -403,13 +645,16 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             ) : (
               <div className="my-4 space-y-2 tabular-nums">
                 {data.personal_bests.slice(0, 3).map((pb) => (
-                  <div
+                  <button
                     key={pb.label}
-                    className="flex items-center justify-between rounded-xl bg-white/12 px-3 py-1.5 backdrop-blur-md"
+                    type="button"
+                    onClick={() => onSharePb(pb)}
+                    title={`Share ${pb.label} PB card`}
+                    className="flex w-full items-center justify-between rounded-xl bg-white/12 px-3 py-1.5 backdrop-blur-md transition hover:bg-white/20"
                   >
                     <span className="text-xs font-medium text-white/85">{pb.label}</span>
                     <span className="text-sm font-semibold text-white">{pb.time_fmt}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -553,9 +798,19 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                     Past Activities
                   </h3>
-                  <p className="text-xs text-[var(--text-secondary)]">Malaysia time (UTC+8)</p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Tap any run for splits, shoes &amp; reflection · UTC+8
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenManualRun}
+                    className="btn-accent inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Log Run</span>
+                  </button>
                   <span className="text-xs text-[var(--text-tertiary)] tabular-nums">
                     {showAllRuns || data.recent_runs.length <= 25
                       ? `${data.recent_runs.length} total`
@@ -600,15 +855,38 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 </div>
               </div>
 
-              {/* Mobile List */}
-              <div className="divide-y divide-[var(--hairline)] sm:hidden">
+              {visibleRuns.length === 0 ? (
+                <div className="py-8 text-center">
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    No runs found in this filter window.
+                  </p>
+                  {(rangeKey !== "all" || runType !== "all") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRangeChange("all");
+                        onRunTypeChange("all");
+                      }}
+                      className="btn-subtle mt-3 rounded-full px-4 py-1.5 text-xs font-medium"
+                    >
+                      Show all activities
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Mobile List */}
+                  <div className="divide-y divide-[var(--hairline)] sm:hidden">
                 {visibleRuns.map((run) => {
                   const isConfirming = confirmDeleteId === run.strava_id;
                   const isDeleting = deletingId === run.strava_id;
                   return (
                     <div
                       key={run.strava_id}
-                      className="flex items-center justify-between gap-2.5 py-3 first:pt-0 last:pb-0"
+                      onClick={() => {
+                        if (!isConfirming) onSelectRun(run.strava_id);
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2.5 py-3 transition first:pt-0 last:pb-0 hover:opacity-85"
                     >
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-[var(--text-primary)]">
@@ -621,7 +899,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       </div>
 
                       {isConfirming ? (
-                        <div className="flex shrink-0 items-center gap-1.5">
+                        <div
+                          className="flex shrink-0 items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <button
                             type="button"
                             onClick={() => handleConfirmDelete(run.strava_id, run.name)}
@@ -655,7 +936,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setConfirmClearAll(false);
                               setConfirmDeleteId(run.strava_id);
                             }}
@@ -692,7 +974,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       const isConfirming = confirmDeleteId === run.strava_id;
                       const isDeleting = deletingId === run.strava_id;
                       return (
-                        <tr key={run.strava_id}>
+                        <tr
+                          key={run.strava_id}
+                          onClick={() => {
+                            if (!isConfirming) onSelectRun(run.strava_id);
+                          }}
+                          className="cursor-pointer transition hover:bg-[var(--glass-bg-subtle)]"
+                        >
                           <td className="whitespace-nowrap py-3 pr-3 text-[var(--text-secondary)]">
                             {run.run_date}
                           </td>
@@ -719,7 +1007,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                           </td>
                           <td className="whitespace-nowrap py-3 text-right">
                             {isConfirming ? (
-                              <div className="inline-flex items-center gap-1.5">
+                              <div
+                                className="inline-flex items-center gap-1.5"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <button
                                   type="button"
                                   onClick={() => handleConfirmDelete(run.strava_id, run.name)}
@@ -744,7 +1035,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => {
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   setConfirmClearAll(false);
                                   setConfirmDeleteId(run.strava_id);
                                 }}
@@ -762,6 +1054,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   </tbody>
                 </table>
               </div>
+                </>
+              )}
 
               {data.recent_runs.length > 25 && (
                 <div className="mt-4 text-center">

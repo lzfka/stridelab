@@ -5,7 +5,9 @@ Module 1: Personal Running Dashboard Analytics (Multi-User)
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone as dt_tz
+import json
+import time
 from typing import Any
 
 from execution.config import MALAYSIA_TZ
@@ -63,7 +65,7 @@ def _fetch_filtered_activities(
     sql = f"""
         SELECT strava_id, name, start_date_local, run_date, run_type,
                distance_m, moving_time_s, elapsed_time_s, elevation_gain_m,
-               average_speed_mps, average_hr, max_hr, average_cadence, is_sample
+               average_speed_mps, average_hr, max_hr, average_cadence, shoe_id, is_sample
         FROM activities
         {where_sql}
         ORDER BY start_date_local ASC
@@ -140,7 +142,7 @@ def _compute_weekly_streak(all_runs: list[dict[str, Any]]) -> int:
 
 def get_dashboard_data(
     user_id: int,
-    range_key: str = "all",
+    range_key: str = "30d",
     run_type: str = "all",
     start_date: str | None = None,
     end_date: str | None = None,
@@ -152,6 +154,7 @@ def get_dashboard_data(
         return {
             "summary": {
                 "total_runs": 0,
+                "all_time_runs": len(all_runs),
                 "total_distance_km": 0.0,
                 "total_elevation_m": 0.0,
                 "total_time_hours": 0.0,
@@ -161,15 +164,15 @@ def get_dashboard_data(
                 "longest_run_km": 0.0,
                 "longest_run_date": None,
                 "runs_per_week": 0.0,
-                "weekly_streak": 0,
-                "using_sample_data": False,
+                "weekly_streak": _compute_weekly_streak(all_runs),
+                "using_sample_data": bool(all_runs) and all(int(r["is_sample"]) == 1 for r in all_runs),
             },
             "weekly_mileage": [],
             "monthly_mileage": [],
             "pace_trend": [],
             "hr_vs_pace": [],
             "run_type_breakdown": [],
-            "personal_bests": [],
+            "personal_bests": _compute_personal_bests(all_runs),
             "recent_runs": [],
         }
 
@@ -302,12 +305,14 @@ def get_dashboard_data(
                 "elevation_m": round(float(r["elevation_gain_m"]), 1),
                 "avg_hr": round(float(r["average_hr"]), 1) if r["average_hr"] else None,
                 "max_hr": round(float(r["max_hr"]), 1) if r["max_hr"] else None,
+                "shoe_id": int(r["shoe_id"]) if r.get("shoe_id") is not None else None,
             }
         )
 
     return {
         "summary": {
             "total_runs": len(runs),
+            "all_time_runs": len(all_runs),
             "total_distance_km": round(total_dist_km, 1),
             "total_elevation_m": round(total_elev_m, 0),
             "total_time_hours": round(total_time_s / 3600.0, 1),
@@ -364,3 +369,196 @@ def delete_all_activities(user_id: int) -> int:
             (user_id,),
         )
     return count
+
+
+def get_activity_detail(user_id: int, strava_id: int) -> dict[str, Any] | None:
+    """Return full detail for a single run including km splits, assigned shoe, and linked journal."""
+    with get_db() as db:
+        row = db.fetchone(
+            """
+            SELECT strava_id, name, start_date_local, run_date, run_type, sport_type,
+                   distance_m, moving_time_s, elapsed_time_s, elevation_gain_m,
+                   average_speed_mps, max_speed_mps, average_hr, max_hr,
+                   average_cadence, suffer_score, splits_json, shoe_id, is_sample
+            FROM activities
+            WHERE user_id = ? AND strava_id = ?
+            """,
+            (user_id, strava_id),
+        )
+        if not row:
+            return None
+
+        shoe = None
+        if row.get("shoe_id") is not None:
+            s_row = db.fetchone(
+                "SELECT id, name, brand FROM shoes WHERE id = ? AND user_id = ?",
+                (int(row["shoe_id"]), user_id),
+            )
+            if s_row:
+                shoe = {
+                    "id": int(s_row["id"]),
+                    "name": s_row["name"],
+                    "brand": s_row.get("brand") or "",
+                }
+
+        journal = db.fetchone(
+            """
+            SELECT id, run_date, rpe, feeling, sleep_hours, sleep_quality, time_of_day, route_name, notes
+            FROM journal_entries
+            WHERE user_id = ? AND (activity_strava_id = ? OR run_date = ?)
+            ORDER BY CASE WHEN activity_strava_id = ? THEN 0 ELSE 1 END, id DESC
+            LIMIT 1
+            """,
+            (user_id, strava_id, row["run_date"], strava_id),
+        )
+
+    dist_km = float(row["distance_m"]) / 1000.0
+    moving_s = int(row["moving_time_s"])
+    pace_s = moving_s / max(dist_km, 0.01)
+
+    parsed_splits = []
+    raw_splits = []
+    if row.get("splits_json"):
+        try:
+            raw_splits = json.loads(row["splits_json"]) or []
+        except Exception:
+            raw_splits = []
+
+    for idx, sp in enumerate(raw_splits, start=1):
+        if not isinstance(sp, dict):
+            continue
+        sp_dist_m = float(sp.get("distance") or 1000.0)
+        sp_time_s = float(sp.get("moving_time") or sp.get("elapsed_time") or 0.0)
+        if sp_dist_m <= 10 or sp_time_s <= 0:
+            continue
+        sp_pace_s = sp_time_s / (sp_dist_m / 1000.0)
+        parsed_splits.append(
+            {
+                "km": int(sp.get("split") or idx),
+                "distance_km": round(sp_dist_m / 1000.0, 2),
+                "moving_time_s": int(round(sp_time_s)),
+                "pace_sec_km": round(sp_pace_s, 1),
+                "pace_min_km": round(sp_pace_s / 60.0, 2),
+                "pace_fmt": format_pace(sp_pace_s),
+                "elevation_diff_m": round(float(sp.get("elevation_difference") or 0.0), 1),
+                "avg_hr": round(float(sp["average_heartrate"]), 1)
+                if sp.get("average_heartrate")
+                else None,
+            }
+        )
+
+    return {
+        "strava_id": int(row["strava_id"]),
+        "name": row["name"],
+        "run_date": row["run_date"],
+        "start_date_local": row["start_date_local"],
+        "run_type": row["run_type"],
+        "sport_type": row.get("sport_type") or "Run",
+        "distance_km": round(dist_km, 2),
+        "moving_time_s": moving_s,
+        "elapsed_time_s": int(row.get("elapsed_time_s") or moving_s),
+        "duration_fmt": format_duration(moving_s),
+        "pace_fmt": format_pace(pace_s),
+        "pace_min_km": round(pace_s / 60.0, 2),
+        "elevation_m": round(float(row.get("elevation_gain_m") or 0.0), 1),
+        "avg_hr": round(float(row["average_hr"]), 1) if row.get("average_hr") else None,
+        "max_hr": round(float(row["max_hr"]), 1) if row.get("max_hr") else None,
+        "avg_cadence": round(float(row["average_cadence"]), 1)
+        if row.get("average_cadence")
+        else None,
+        "shoe_id": int(row["shoe_id"]) if row.get("shoe_id") is not None else None,
+        "shoe": shoe,
+        "splits": parsed_splits,
+        "journal": journal,
+    }
+
+
+def create_manual_activity(
+    user_id: int,
+    name: str,
+    run_date: str,
+    distance_km: float,
+    moving_time_s: int,
+    run_type: str = "easy",
+    elevation_m: float = 0.0,
+    avg_hr: float | None = None,
+    max_hr: float | None = None,
+    shoe_id: int | None = None,
+    use_default_shoe: bool = True,
+) -> dict[str, Any]:
+    """Create a manually logged run (e.g., treadmill or watch-less run)."""
+    from execution.shoes import get_default_shoe_id
+
+    clean_name = name.strip()[:120] or "Manual Run"
+    try:
+        d = date.fromisoformat(run_date.strip())
+    except ValueError:
+        raise ValueError("Please provide a valid run date (YYYY-MM-DD).")
+
+    dist_km = float(distance_km)
+    if dist_km <= 0.1 or dist_km > 250.0:
+        raise ValueError("Distance must be between 0.1 and 250 km.")
+    mov_s = int(moving_time_s)
+    if mov_s < 30 or mov_s > 86400:
+        raise ValueError("Duration must be between 30 seconds and 24 hours.")
+
+    valid_types = {"easy", "long_run", "tempo", "intervals", "race"}
+    clean_type = run_type if run_type in valid_types else "easy"
+
+    resolved_shoe_id = shoe_id
+    if resolved_shoe_id is None and use_default_shoe:
+        resolved_shoe_id = get_default_shoe_id(user_id)
+
+    now_my = datetime.now(MALAYSIA_TZ)
+    dt_local = datetime(d.year, d.month, d.day, now_my.hour, now_my.minute, tzinfo=MALAYSIA_TZ)
+    utc_iso = dt_local.astimezone(dt_tz.utc).isoformat().replace("+00:00", "Z")
+    local_iso = dt_local.isoformat()
+    now_iso = now_my.isoformat()
+
+    dist_m = round(dist_km * 1000.0, 1)
+    avg_speed = round(dist_m / max(mov_s, 1), 3)
+    manual_id = 800_000_000_000 + int(time.time() * 1000) % 99_999_999
+
+    with get_db() as db:
+        if resolved_shoe_id is not None:
+            shoe_ok = db.fetchone(
+                "SELECT id FROM shoes WHERE id = ? AND user_id = ?",
+                (resolved_shoe_id, user_id),
+            )
+            if not shoe_ok:
+                resolved_shoe_id = None
+
+        db.execute(
+            """
+            INSERT INTO activities (
+                user_id, strava_id, name, start_date_utc, start_date_local, run_date,
+                run_type, sport_type, distance_m, moving_time_s, elapsed_time_s,
+                elevation_gain_m, average_speed_mps, max_speed_mps, average_hr,
+                max_hr, average_cadence, suffer_score, workout_type_raw,
+                map_summary_polyline, splits_json, shoe_id, is_sample, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Run', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, NULL, '[]', ?, 0, ?)
+            """,
+            (
+                user_id,
+                manual_id,
+                clean_name,
+                utc_iso,
+                local_iso,
+                d.isoformat(),
+                clean_type,
+                dist_m,
+                mov_s,
+                mov_s,
+                max(0.0, float(elevation_m or 0.0)),
+                avg_speed,
+                round(avg_speed * 1.15, 3),
+                float(avg_hr) if avg_hr is not None else None,
+                float(max_hr) if max_hr is not None else None,
+                resolved_shoe_id,
+                now_iso,
+            ),
+        )
+
+    detail = get_activity_detail(user_id, manual_id)
+    assert detail is not None
+    return detail

@@ -175,6 +175,24 @@
     transition: background-color 220ms ease, color 200ms ease, opacity 140ms ease;
   }
 
+  @media (max-width: 767px), (pointer: coarse) {
+    html.mobile-scroll-lock,
+    body.mobile-scroll-lock {
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100dvh !important;
+      touch-action: none !important;
+    }
+
+    body.mobile-scroll-lock input,
+    body.mobile-scroll-lock button {
+      touch-action: manipulation;
+    }
+  }
+
   html.theme-fading body {
     opacity: 0.72;
   }

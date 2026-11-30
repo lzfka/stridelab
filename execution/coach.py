@@ -31,6 +31,14 @@ from execution.training_plan import ALL_WEEKDAYS, generate_training_plan, get_la
 PLAN_START_TAG = "<<<PLAN_UPDATE>>>"
 PLAN_END_TAG = "<<<END_PLAN_UPDATE>>>"
 
+GEMINI_FALLBACK_MODELS = [
+    "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+]
+
 
 def get_coach_history(user_id: int) -> dict[str, Any]:
     with get_db() as db:
@@ -111,20 +119,32 @@ def _build_athlete_context(user_id: int) -> dict[str, Any]:
 
 def _apply_plan_update(user_id: int, update_spec: dict[str, Any]) -> dict[str, Any]:
     current = get_latest_training_plan(user_id)
-    mode = str(update_spec.get("mode", current.get("mode", "general_fitness")))
-    days_per_week = int(update_spec.get("days_per_week", current.get("days_per_week", 4)))
+    mode = str(update_spec.get("mode") or current.get("mode") or "general_fitness")
+    days_per_week = int(update_spec.get("days_per_week") or current.get("days_per_week") or 4)
     preferred_days = update_spec.get("preferred_days") or current.get("preferred_days")
     if preferred_days and len(preferred_days) != days_per_week:
         preferred_days = None
 
-    target_distance_km = update_spec.get("target_distance_km", current.get("target_distance_km"))
+    target_distance_km = (
+        update_spec["target_distance_km"]
+        if "target_distance_km" in update_spec and update_spec["target_distance_km"] is not None
+        else current.get("target_distance_km")
+    )
     if mode == "general_fitness":
         target_distance_km = None
 
-    target_date = update_spec.get("target_date", current.get("target_date"))
-    target_time_s = update_spec.get("target_time_s", current.get("target_time_s"))
-    weeks = int(update_spec.get("weeks", current.get("total_weeks", 8)))
-    intensity_scale = float(update_spec.get("intensity_scale", 1.0))
+    target_date = (
+        update_spec["target_date"]
+        if "target_date" in update_spec
+        else current.get("target_date")
+    )
+    target_time_s = (
+        update_spec["target_time_s"]
+        if "target_time_s" in update_spec
+        else current.get("target_time_s")
+    )
+    weeks = int(update_spec.get("weeks") or current.get("total_weeks") or 8)
+    intensity_scale = float(update_spec.get("intensity_scale") or 1.0)
     coach_note = update_spec.get("coach_note")
 
     return generate_training_plan(
@@ -175,23 +195,51 @@ Only include the {PLAN_START_TAG} block when the athlete actually wants to build
         )
     contents.append({"role": "user", "parts": [{"text": user_message}]})
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 900},
+        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 2048},
     }
 
-    with httpx.Client(timeout=25.0) as client:
-        resp = client.post(url, params={"key": GEMINI_API_KEY}, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
+    # Build deduplicated candidate list starting with configured model
+    candidates_models: list[str] = []
+    if GEMINI_MODEL and GEMINI_MODEL != "gemini-2.5-flash":
+        candidates_models.append(GEMINI_MODEL)
+    for m in GEMINI_FALLBACK_MODELS:
+        if m not in candidates_models:
+            candidates_models.append(m)
 
-    candidates = data.get("candidates") or []
-    if not candidates:
-        raise ValueError("Empty response from Gemini.")
-    parts = candidates[0].get("content", {}).get("parts") or []
-    return "".join(p.get("text", "") for p in parts).strip()
+    last_err: Exception | None = None
+    with httpx.Client(timeout=15.0) as client:
+        for model_name in candidates_models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            try:
+                resp = client.post(url, params={"key": GEMINI_API_KEY}, json=payload)
+                if resp.status_code in (404, 429, 500, 502, 503, 504):
+                    last_err = httpx.HTTPStatusError(
+                        f"Gemini {model_name} returned {resp.status_code}",
+                        request=resp.request,
+                        response=resp,
+                    )
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    last_err = ValueError(f"Empty response from {model_name}.")
+                    continue
+                parts = candidates[0].get("content", {}).get("parts") or []
+                text = "".join(
+                    p.get("text", "") for p in parts if not p.get("thought")
+                ).strip()
+                if text:
+                    return text
+                last_err = ValueError(f"Blank text response from {model_name}.")
+            except Exception as exc:
+                last_err = exc
+                continue
+
+    raise last_err or ValueError("All Gemini models failed to respond.")
 
 
 def _fallback_rule_coach(
@@ -270,8 +318,8 @@ def _fallback_rule_coach(
         spec["mode"] = "general_fitness"
         spec["target_distance_km"] = None
 
-    # Detect days per week
-    m_days = re.search(r"\b([2-6])\s*(?:days?|runs?)", text)
+    # Detect days per week (supports "4 days", "4-day", "4 runs")
+    m_days = re.search(r"\b([2-6])[\s-]*(?:days?|runs?)\b", text)
     if m_days:
         spec["days_per_week"] = int(m_days.group(1))
 
@@ -285,8 +333,8 @@ def _fallback_rule_coach(
         spec["preferred_days"] = [d for d in ALL_WEEKDAYS if d in mentioned_days]
         spec["days_per_week"] = len(spec["preferred_days"])
 
-    # Detect weeks duration
-    m_wks = re.search(r"\b(\d{1,2})\s*weeks?\b", text)
+    # Detect weeks duration (supports "4 weeks", "4-week", "4 wks")
+    m_wks = re.search(r"\b(\d{1,2})[\s-]*(?:weeks?|wks?)\b", text)
     if m_wks:
         spec["weeks"] = max(4, min(16, int(m_wks.group(1))))
         if spec["mode"] == "race":
@@ -339,8 +387,9 @@ def send_coach_message(user_id: int, message: str) -> dict[str, Any]:
                 before, rest = raw_reply.split(PLAN_START_TAG, 1)
                 json_part, after = rest.split(PLAN_END_TAG, 1)
                 reply_text = (before + "\n" + after).strip()
+                json_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", json_part.strip())
                 try:
-                    plan_spec = json.loads(json_part.strip())
+                    plan_spec = json.loads(json_clean)
                 except Exception:
                     plan_spec = None
             else:
@@ -366,3 +415,139 @@ def send_coach_message(user_id: int, message: str) -> dict[str, Any]:
     out = get_coach_history(user_id)
     out["updated_plan"] = updated_plan
     return out
+
+
+def get_proactive_checkin(user_id: int) -> dict[str, Any]:
+    """
+    Detect actionable training/recovery signals and return a concise proactive
+    coach check-in nudge (fatigue, volume spike, consistency dip, or worn shoes).
+    """
+    from execution.shoes import list_shoes
+
+    today = datetime.now(MALAYSIA_TZ).date()
+    cutoff_5 = (today - timedelta(days=5)).isoformat()
+    cutoff_7 = (today - timedelta(days=7)).isoformat()
+    cutoff_28 = (today - timedelta(days=28)).isoformat()
+
+    with get_db() as db:
+        recent_journal = db.fetchall(
+            """
+            SELECT run_date, rpe, feeling, sleep_hours
+            FROM journal_entries
+            WHERE user_id = ? AND run_date >= ?
+            ORDER BY run_date DESC, id DESC
+            LIMIT 5
+            """,
+            (user_id, cutoff_5),
+        )
+        runs_28 = db.fetchall(
+            """
+            SELECT run_date, distance_m
+            FROM activities
+            WHERE user_id = ? AND run_date >= ?
+            """,
+            (user_id, cutoff_28),
+        )
+        all_cnt_row = db.fetchone(
+            "SELECT COUNT(*) AS cnt FROM activities WHERE user_id = ?",
+            (user_id,),
+        )
+
+    all_runs_cnt = int(all_cnt_row["cnt"]) if all_cnt_row else 0
+
+    # Signal 1: High fatigue / soreness / poor sleep in recent Journal logs
+    for j in recent_journal:
+        rpe = int(j.get("rpe") or 0)
+        feeling = str(j.get("feeling") or "").lower()
+        sleep_h = float(j["sleep_hours"]) if j.get("sleep_hours") is not None else None
+        if rpe >= 8 or feeling in ("tired", "sore") or (sleep_h is not None and sleep_h < 6.0):
+            reasons = []
+            if rpe >= 8:
+                reasons.append(f"high effort (RPE {rpe}/10)")
+            if feeling in ("tired", "sore"):
+                reasons.append(f"feeling {feeling}")
+            if sleep_h is not None and sleep_h < 6.0:
+                reasons.append(f"short sleep ({sleep_h:.1f}h)")
+            reason_str = ", ".join(reasons)
+            return {
+                "active": True,
+                "severity": "warning",
+                "signal_type": "fatigue",
+                "title": "Coach Check-In: Recovery Nudge",
+                "message": (
+                    f"Your recent journal entry on {j['run_date']} flagged {reason_str}. "
+                    "Want me to dial back this week's mileage by ~18% so you absorb training safely?"
+                ),
+                "action_label": "Lighten This Week with Coach",
+                "action_type": "coach_prompt",
+                "coach_prompt": (
+                    f"I logged {reason_str} recently — please adjust my plan to a lighter recovery load this week."
+                ),
+            }
+
+    # Signal 2: Sudden weekly mileage spike (ACWR-style guard)
+    last_7_km = sum(float(r["distance_m"]) / 1000.0 for r in runs_28 if r["run_date"] >= cutoff_7)
+    prev_21_km = sum(float(r["distance_m"]) / 1000.0 for r in runs_28 if r["run_date"] < cutoff_7)
+    prev_wk_avg = prev_21_km / 3.0
+    if last_7_km >= 15.0 and prev_wk_avg >= 6.0 and last_7_km > prev_wk_avg * 1.35:
+        jump_pct = int(round(((last_7_km - prev_wk_avg) / prev_wk_avg) * 100))
+        return {
+            "active": True,
+            "severity": "warning",
+            "signal_type": "volume_spike",
+            "title": f"Coach Check-In: +{jump_pct}% Mileage Spike",
+            "message": (
+                f"You ran {last_7_km:.1f} km in the last 7 days vs. your {prev_wk_avg:.1f} km/wk baseline. "
+                "Consider keeping your next two sessions strictly easy to protect tendons and joints."
+            ),
+            "action_label": "Ask Coach for Recovery Plan",
+            "action_type": "coach_prompt",
+            "coach_prompt": (
+                f"My mileage jumped to {last_7_km:.1f} km this week vs {prev_wk_avg:.1f} km/wk baseline. "
+                "Adjust my plan to include an easier recovery week."
+            ),
+        }
+
+    # Signal 3: Active shoe nearing replacement threshold (>= 85%)
+    for shoe in list_shoes(user_id):
+        if not shoe["retired"] and shoe["pct_used"] >= 85.0:
+            return {
+                "active": True,
+                "severity": "warning" if shoe["pct_used"] >= 100.0 else "info",
+                "signal_type": "shoe_wear",
+                "title": f"Shoe Alert: {shoe['name']} at {int(round(shoe['pct_used']))}%",
+                "message": (
+                    f"Your {shoe['name']} has logged {shoe['total_km']} / {int(shoe['max_km'])} km. "
+                    "Worn midsole foam raises impact stress — consider rotating in a fresh pair."
+                ),
+                "action_label": "Manage Running Shoes",
+                "action_type": "open_shoes",
+                "coach_prompt": None,
+            }
+
+    # Signal 4: Consistency dip (0 runs in last 7 days when athlete has history)
+    if all_runs_cnt >= 3 and last_7_km == 0:
+        return {
+            "active": True,
+            "severity": "info",
+            "signal_type": "consistency",
+            "title": "Coach Check-In: Quiet Week",
+            "message": (
+                "No runs logged in the past 7 days. Busy schedule or resting up? "
+                "I can reshape your plan into a lighter 3-day week to ease back in."
+            ),
+            "action_label": "Ease Back In with Coach",
+            "action_type": "coach_prompt",
+            "coach_prompt": "I had a quiet week with no runs. Make my upcoming plan 3 lighter days to ease back in smoothly.",
+        }
+
+    return {
+        "active": False,
+        "severity": "positive",
+        "signal_type": "all_good",
+        "title": "Training On Track",
+        "message": "Your recent load and recovery signals look well balanced.",
+        "action_label": None,
+        "action_type": None,
+        "coach_prompt": None,
+    }
