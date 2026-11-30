@@ -117,13 +117,33 @@ def _build_athlete_context(user_id: int) -> dict[str, Any]:
     }
 
 
+def _normalize_days(raw_days: Any) -> list[str] | None:
+    if not isinstance(raw_days, list):
+        return None
+    day_map = {
+        "mon": "Mon", "tue": "Tue", "wed": "Wed",
+        "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun",
+    }
+    normalized: list[str] = []
+    for item in raw_days:
+        key = str(item).strip().lower()[:3]
+        if key in day_map and day_map[key] not in normalized:
+            normalized.append(day_map[key])
+    if 2 <= len(normalized) <= 6:
+        return [d for d in ALL_WEEKDAYS if d in normalized]
+    return None
+
+
 def _apply_plan_update(user_id: int, update_spec: dict[str, Any]) -> dict[str, Any]:
     current = get_latest_training_plan(user_id)
     mode = str(update_spec.get("mode") or current.get("mode") or "general_fitness")
-    days_per_week = int(update_spec.get("days_per_week") or current.get("days_per_week") or 4)
-    preferred_days = update_spec.get("preferred_days") or current.get("preferred_days")
-    if preferred_days and len(preferred_days) != days_per_week:
-        preferred_days = None
+    preferred_days = _normalize_days(update_spec.get("preferred_days"))
+    if preferred_days:
+        days_per_week = len(preferred_days)
+    else:
+        days_per_week = int(update_spec.get("days_per_week") or current.get("days_per_week") or 4)
+        cur_days = _normalize_days(current.get("preferred_days"))
+        preferred_days = cur_days if (cur_days and len(cur_days) == days_per_week) else None
 
     target_distance_km = (
         update_spec["target_distance_km"]
@@ -145,6 +165,8 @@ def _apply_plan_update(user_id: int, update_spec: dict[str, Any]) -> dict[str, A
     )
     weeks = int(update_spec.get("weeks") or current.get("total_weeks") or 8)
     intensity_scale = float(update_spec.get("intensity_scale") or 1.0)
+    base_weekly_km = update_spec.get("base_weekly_km")
+    session_overrides = update_spec.get("session_overrides")
     coach_note = update_spec.get("coach_note")
 
     return generate_training_plan(
@@ -157,6 +179,8 @@ def _apply_plan_update(user_id: int, update_spec: dict[str, Any]) -> dict[str, A
         preferred_days=preferred_days,
         weeks=weeks,
         intensity_scale=intensity_scale,
+        base_weekly_km=float(base_weekly_km) if base_weekly_km is not None else None,
+        session_overrides=session_overrides if isinstance(session_overrides, list) else None,
         coach_note=coach_note,
         event_description=current.get("event_description"),
         route_analysis=current.get("route_analysis"),
@@ -179,11 +203,11 @@ Coaching Rules:
 - Keep answers crisp, structured, practical, and easy to read (short paragraphs or tight bullet points).
 - Use metric units (km, min/km) and respect safe progression (<=10% weekly jump, recovery weeks, flexible strength training).
 - Never give medical diagnoses; remind the runner to rest if they mention sharp pain or injury.
-- IMPORTANT: Whenever the athlete asks you to create, regenerate, or modify their training plan (e.g., changing days/week, race distance, weeks, making it lighter/easier, or setting a goal time), append ONE valid JSON block at the very end of your reply wrapped EXACTLY in these tags:
+- IMPORTANT: Whenever the athlete asks you to create, regenerate, tweak, or modify their training plan (e.g., changing days/week, preferred days, weekly km, specific day workouts, race distance, weeks, making it lighter/easier, or setting a goal time), you MUST append ONE valid JSON block at the very end of your reply wrapped EXACTLY in these tags so the live Schedule updates to match your advice:
 {PLAN_START_TAG}
-{{"mode": "general_fitness" or "race", "target_distance_km": 5 or 10 or 21.1 or 42.2 or null, "target_date": "YYYY-MM-DD" or null, "target_time_s": integer_seconds or null, "days_per_week": 2..6, "preferred_days": ["Tue","Thu","Sat","Sun"] or null, "weeks": 4..16, "intensity_scale": 0.75..1.1, "coach_note": "short 1-sentence summary"}}
+{{"mode": "general_fitness" or "race", "target_distance_km": 5 or 10 or 21.1 or 42.2 or null, "target_date": "YYYY-MM-DD" or null, "target_time_s": integer_seconds or null, "days_per_week": 2..6, "preferred_days": ["Tue","Thu","Sat","Sun"] or null, "weeks": 4..16, "intensity_scale": 0.75..1.1, "base_weekly_km": number_or_null, "session_overrides": [{{"day": "Tue", "run_type": "easy|long_run|tempo|intervals|race", "title": "Short Title", "distance_km": 5.0, "description": "Short workout cue"}}] or null, "coach_note": "short 1-sentence summary"}}
 {PLAN_END_TAG}
-Only include the {PLAN_START_TAG} block when the athlete actually wants to build or update their plan. Otherwise just coach them conversationally."""
+Make sure any days, distances, or workouts you describe in your message match the JSON block. Only include the {PLAN_START_TAG} block when building or modifying the plan."""
 
     contents = []
     for msg in history[-10:]:
@@ -383,17 +407,26 @@ def send_coach_message(user_id: int, message: str) -> dict[str, Any]:
     if gemini_is_configured():
         try:
             raw_reply = _call_gemini_coach(athlete_ctx, history_payload["messages"], clean_msg)
-            if PLAN_START_TAG in raw_reply and PLAN_END_TAG in raw_reply:
+            if PLAN_START_TAG in raw_reply:
                 before, rest = raw_reply.split(PLAN_START_TAG, 1)
-                json_part, after = rest.split(PLAN_END_TAG, 1)
-                reply_text = (before + "\n" + after).strip()
+                if PLAN_END_TAG in rest:
+                    json_part, after = rest.split(PLAN_END_TAG, 1)
+                else:
+                    json_part, after = rest, ""
+                reply_text = (before + ("\n" + after if after.strip() else "")).strip()
                 json_clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", json_part.strip())
-                try:
-                    plan_spec = json.loads(json_clean)
-                except Exception:
-                    plan_spec = None
+                m_json = re.search(r"\{.*\}", json_clean, re.DOTALL)
+                if m_json:
+                    try:
+                        plan_spec = json.loads(m_json.group(0))
+                    except Exception:
+                        plan_spec = None
             else:
                 reply_text = raw_reply
+                # If user explicitly asked for a plan change and Gemini forgot the tag, apply rule-based spec
+                _, fallback_spec = _fallback_rule_coach(athlete_ctx, clean_msg)
+                if fallback_spec:
+                    plan_spec = fallback_spec
         except Exception:
             reply_text, plan_spec = _fallback_rule_coach(athlete_ctx, clean_msg)
     else:

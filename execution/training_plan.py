@@ -129,6 +129,8 @@ def generate_training_plan(
     preferred_days: list[str] | None = None,
     weeks: int = 8,
     intensity_scale: float = 1.0,
+    base_weekly_km: float | None = None,
+    session_overrides: list[dict[str, Any]] | None = None,
     coach_note: str | None = None,
     event_description: str | None = None,
     route_analysis: dict[str, Any] | None = None,
@@ -168,7 +170,12 @@ def generate_training_plan(
     if mode == "race" and target_distance_km and target_time_s and target_time_s > 0:
         zones_fmt["race_goal"] = f"{format_pace(target_time_s / float(target_distance_km))} /km"
 
-    base_km = round(baseline["baseline_weekly_km"] * intensity_scale, 1)
+    starting_km = (
+        max(5.0, min(150.0, float(base_weekly_km)))
+        if base_weekly_km is not None
+        else baseline["baseline_weekly_km"]
+    )
+    base_km = round(starting_km * intensity_scale, 1)
     if mode == "race" and target_distance_km:
         if target_distance_km >= 40:
             peak_cap = max(base_km * 1.45, 58.0)
@@ -300,6 +307,30 @@ def generate_training_plan(
                 }
             )
 
+        # Apply any specific workout overrides requested by the AI Coach
+        if session_overrides:
+            for ov in session_overrides:
+                if not isinstance(ov, dict):
+                    continue
+                ov_wk = ov.get("week_number")
+                if ov_wk is not None and int(ov_wk) != wk_idx:
+                    continue
+                ov_day = str(ov.get("day") or "")[:3].title()
+                for s in sessions:
+                    if s["day"] == ov_day:
+                        if ov.get("run_type") in ("easy", "long_run", "tempo", "intervals", "race"):
+                            s["run_type"] = ov["run_type"]
+                            if ov["run_type"] in zones_fmt:
+                                s["target_pace"] = zones_fmt[ov["run_type"]]
+                        if ov.get("title"):
+                            s["title"] = str(ov["title"])[:80]
+                        if ov.get("distance_km") is not None:
+                            s["distance_km"] = round(max(1.0, min(60.0, float(ov["distance_km"]))), 1)
+                        if ov.get("target_pace"):
+                            s["target_pace"] = str(ov["target_pace"])[:40]
+                        if ov.get("description"):
+                            s["description"] = str(ov["description"])[:240]
+
         strength_sessions = [
             {"day": s_day, "optional": True, **FLEXIBLE_STRENGTH_MENU[i % len(FLEXIBLE_STRENGTH_MENU)]}
             for i, s_day in enumerate(strength_days)
@@ -326,7 +357,7 @@ def generate_training_plan(
         "target_time_s": target_time_s,
         "days_per_week": days_per_week,
         "preferred_days": chosen_days,
-        "baseline_weekly_km": baseline["baseline_weekly_km"],
+        "baseline_weekly_km": round(starting_km, 1),
         "pace_zones": zones_fmt,
         "total_weeks": len(weeks_out),
         "coach_note": coach_note,
